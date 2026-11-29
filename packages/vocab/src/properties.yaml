@@ -213,6 +213,182 @@
   multiple: true
   source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-audience"
 
+"https://www.w3.org/ns/activitystreams#attachment":
+  label:
+    en: Attachment
+  description:
+    en: >-
+      Identifies a resource attached or related to an object that potentially
+      requires special handling. The intent is to provide a model that is at
+      least semantically similar to attachments in email.
+  range:
+    - "https://www.w3.org/ns/activitystreams#Object"
+    - "https://www.w3.org/ns/activitystreams#Link"
+  multiple: true
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-attachment"
+
+"https://www.w3.org/ns/activitystreams#context":
+  label:
+    en: Context
+  description:
+    en: >-
+      Identifies the context within which the object exists or an activity was
+      performed. The notion of "context" used is intentionally vague. The
+      intended function is to serve as a means of grouping objects and
+      activities that share a common originating context or purpose. An example
+      could be all activities relating to a common project or event.
+  range:
+    - "https://www.w3.org/ns/activitystreams#Object"
+    - "https://www.w3.org/ns/activitystreams#Link"
+  multiple: true
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-context"
+
+"https://www.w3.org/ns/activitystreams#generator":
+  label:
+    en: Generator
+  description:
+    en: >-
+      Identifies the entity (e.g. an application) that generated the object.
+  range:
+    - "https://www.w3.org/ns/activitystreams#Object"
+    - "https://www.w3.org/ns/activitystreams#Link"
+  multiple: true
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-generator"
+
+"https://www.w3.org/ns/activitystreams#icon":
+  label:
+    en: Icon
+  description:
+    en: >-
+      Indicates an entity that describes an icon for this object. The image
+      should have an aspect ratio of one (horizontal) to one (vertical) and
+      should be suitable for presentation at a small size.
+  range:
+    - "https://www.w3.org/ns/activitystreams#Image"
+    - "https://www.w3.org/ns/activitystreams#Link"
+  multiple: true
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-icon"
+
+"https://www.w3.org/ns/activitystreams#image":
+  label:
+    en: Image
+  description:
+    en: >-
+      Indicates an entity that describes an image for this object. Unlike the
+      icon property, there are no aspect ratio or display size limitations
+      assumed.
+  range:
+    - "https://www.w3.org/ns/activitystreams#Image"
+    - "https://www.w3.org/ns/activitystreams#Link"
+  multiple: true
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-image-term"
+
+"https://www.w3.org/ns/activitystreams#inReplyTo":
+  label:
+    en: In reply to
+  description:
+    en: >-
+      Indicates one or more entities for which this object is considered a
+      response.
+  range:
+    - "https://www.w3.org/ns/activitystreams#Object"
+    - "https://www.w3.org/ns/activitystreams#Link"
+  multiple: true
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-inreplyto"
+
+"https://www.w3.org/ns/activitystreams#replies":
+  label:
+    en: Replies
+  description:
+    en: >-
+      Identifies a Collection containing objects considered to be responses to
+      this object.
+  range:
+    - "https://www.w3.org/ns/activitystreams#Collection"
+  multiple: false
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-replies"
+
+"https://www.w3.org/ns/activitystreams#tag":
+  label:
+    en: Tag
+  description:
+    en: >-
+      One or more "tags" that have been associated with an objects. A tag can be
+      any kind of Object. The key difference between attachment and tag is that
+      the former implies association by inclusion, while the latter implies
+      associated by reference.
+  range:
+    - "https://www.w3.org/ns/activitystreams#Object"
+    - "https://www.w3.org/ns/activitystreams#Link"
+  multiple: true
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-tag"
+
+"https://www.w3.org/ns/activitystreams#url":
+  label:
+    en: URL
+  description:
+    en: >-
+      Identifies one or more links to representations of the object
+  range:
+    - "http://www.w3.org/2001/XMLSchema#anyURI"
+    - "https://www.w3.org/ns/activitystreams#Link"
+  multiple: true
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-url"
+
+"https://www.w3.org/ns/activitystreams#duration":
+  label:
+    en: Duration
+  description:
+    en: >-
+      When the object describes a time-bound resource, such as an audio or
+      video, a meeting, etc, the duration property indicates the object's
+      approximate duration. The value MUST be expressed as an xsd:duration as
+      defined by [xmlschema11-2], section 3.3.6 (e.g. a period of 5 seconds is
+      represented as "PT5S").
+  range:
+    - "http://www.w3.org/2001/XMLSchema#duration"
+  multiple: false
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-duration"
+
+"https://www.w3.org/ns/activitystreams#source":
+  label:
+    en: Source
+  description:
+    en: >-
+      In addition to all the properties defined by the [Activity-Vocabulary],
+      ActivityPub extends the Object by supplying the source property. The
+      source property is intended to convey some sort of source from which the
+      content markup was derived, as a form of provenance, or to support future
+      editing by clients. In general, clients do the conversion from source to
+      content, not the other way around. The value of source is itself an object
+      which uses its own content and mediaType fields to supply source
+      information.
+  source: "https://www.w3.org/TR/activitypub/#source-property"
+
+"https://www.w3.org/ns/activitystreams#likes":
+  label:
+    en: Likes
+  description:
+    en: >-
+      Every object MAY have a likes collection. This is a list of all Like
+      activities with this object as the object property, added as a side
+      effect. The likes collection MUST be either an OrderedCollection or a
+      Collection and MAY be filtered on privileges of an authenticated user or
+      as appropriate when no authentication is given.
+  source: "https://www.w3.org/TR/activitypub/#likes"
+
+"https://www.w3.org/ns/activitystreams#shares":
+  label:
+    en: Shares
+  description:
+    en: >-
+      Every object MAY have a shares collection. This is a list of all Announce
+      activities with this object as the object property, added as a side
+      effect. The shares collection MUST be either an OrderedCollection or a
+      Collection and MAY be filtered on privileges of an authenticated user or
+      as appropriate when no authentication is given.
+  source: "https://www.w3.org/TR/activitypub/#shares"
+
 # Standard: Activity
 
 "https://www.w3.org/ns/activitystreams#actor":
@@ -371,6 +547,105 @@
     - "https://www.w3.org/ns/activitystreams#Collection"
     - "https://www.w3.org/ns/activitystreams#OrderedCollection"
   source: "https://www.w3.org/TR/activitypub/#liked-property"
+
+"https://www.w3.org/ns/activitystreams#streams":
+  label:
+    en: Streams
+  description:
+    en: >-
+      A list of supplementary Collections which may be of interest.
+  source: "https://www.w3.org/TR/activitypub/#streams-property"
+
+"https://www.w3.org/ns/activitystreams#endpoints":
+  label:
+    en: Endpoints
+  description:
+    en: >-
+      A json object which maps additional (typically server/domain-wide)
+      endpoints which may be useful either for this actor or someone referencing
+      this actor. This mapping may be nested inside the actor document as the
+      value or may be a link to a JSON-LD document with these properties.
+  source: "https://www.w3.org/TR/activitypub/#endpoints"
+
+# Standard: Endpoints (ActivityPub)
+
+"https://www.w3.org/ns/activitystreams#proxyUrl":
+  label:
+    en: Proxy URL
+  description:
+    en: >-
+      Endpoint URI so this actor's clients may access remote ActivityStreams
+      objects which require authentication to access. To use this endpoint, the
+      client posts an x-www-form-urlencoded id parameter with the value being
+      the id of the requested ActivityStreams object.
+  source: "https://www.w3.org/TR/activitypub/#proxyUrl"
+
+"https://www.w3.org/ns/activitystreams#oauthAuthorizationEndpoint":
+  label:
+    en: OAuth authorization endpoint
+  description:
+    en: >-
+      If OAuth 2.0 bearer tokens [RFC6749] [RFC6750] are being used for
+      authenticating client to server interactions, this endpoint specifies a
+      URI at which a browser-authenticated user may obtain a new authorization
+      grant.
+  source: "https://www.w3.org/TR/activitypub/#oauthAuthorizationEndpoint"
+
+"https://www.w3.org/ns/activitystreams#oauthTokenEndpoint":
+  label:
+    en: OAuth token endpoint
+  description:
+    en: >-
+      If OAuth 2.0 bearer tokens [RFC6749] [RFC6750] are being used for
+      authenticating client to server interactions, this endpoint specifies a
+      URI at which a client may acquire an access token.
+  source: "https://www.w3.org/TR/activitypub/#oauthTokenEndpoint"
+
+"https://www.w3.org/ns/activitystreams#provideClientKey":
+  label:
+    en: Provide client key
+  description:
+    en: >-
+      If Linked Data Signatures and HTTP Signatures are being used for
+      authentication and authorization, this endpoint specifies a URI at which
+      browser-authenticated users may authorize a client's public key for client
+      to server interactions.
+  source: "https://www.w3.org/TR/activitypub/#provideClientKey"
+
+"https://www.w3.org/ns/activitystreams#signClientKey":
+  label:
+    en: Sign client key
+  description:
+    en: >-
+      If Linked Data Signatures and HTTP Signatures are being used for
+      authentication and authorization, this endpoint specifies a URI at which a
+      client key may be signed by the actor's key for a time window to act on
+      behalf of the actor in interacting with foreign servers.
+  source: "https://www.w3.org/TR/activitypub/#signClientKey"
+
+"https://www.w3.org/ns/activitystreams#sharedInbox":
+  label:
+    en: Shared inbox
+  description:
+    en: >-
+      An optional endpoint used for wide delivery of publicly addressed
+      activities and activities sent to followers. sharedInbox endpoints SHOULD
+      also be publicly readable OrderedCollection objects containing objects
+      addressed to the Public special collection. Reading from the sharedInbox
+      endpoint MUST NOT present objects which are not addressed to the Public
+      endpoint.
+  source: "https://www.w3.org/TR/activitypub/#sharedInbox"
+
+"https://www.w3.org/ns/activitystreams#uploadMedia":
+  label:
+    en: Upload media
+  description:
+    en: >-
+      An endpoint of an actor's endpoints mapping that a client submits a
+      multipart/form-data message to, so as to upload media such as images or
+      video to be referenced in activities. ActivityPub does not define it; the
+      SocialCG Media Upload page describes it.
+  source: "https://www.w3.org/wiki/SocialCG/ActivityPub/MediaUpload"
 
 # Standard: Collection
 
@@ -595,6 +870,150 @@
     - "http://www.w3.org/2001/XMLSchema#boolean"
   multiple: true
   source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-closed"
+
+# Standard: Relationship
+
+"https://www.w3.org/ns/activitystreams#subject":
+  label:
+    en: Subject
+  description:
+    en: >-
+      On a Relationship object, the subject property identifies one of the
+      connected individuals. For instance, for a Relationship object describing
+      "John is related to Sally", subject would refer to John.
+  range:
+    - "https://www.w3.org/ns/activitystreams#Link"
+    - "https://www.w3.org/ns/activitystreams#Object"
+  multiple: false
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-subject"
+
+"https://www.w3.org/ns/activitystreams#relationship":
+  label:
+    en: Relationship
+  description:
+    en: >-
+      On a Relationship object, the relationship property identifies the kind of
+      relationship that exists between subject and object.
+  range:
+    - "https://www.w3.org/ns/activitystreams#Object"
+  multiple: true
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-relationship-term"
+
+# Standard: Place
+
+"https://www.w3.org/ns/activitystreams#accuracy":
+  label:
+    en: Accuracy
+  description:
+    en: >-
+      Indicates the accuracy of position coordinates on a Place objects.
+      Expressed in properties of percentage. e.g. "94.0" means "94.0% accurate".
+  range:
+    - "http://www.w3.org/2001/XMLSchema#float"
+  multiple: false
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-accuracy"
+
+"https://www.w3.org/ns/activitystreams#altitude":
+  label:
+    en: Altitude
+  description:
+    en: >-
+      Indicates the altitude of a place. The measurement units is indicated
+      using the units property. If units is not specified, the default is
+      assumed to be "m" indicating meters.
+  range:
+    - "http://www.w3.org/2001/XMLSchema#float"
+  multiple: false
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-altitude"
+
+"https://www.w3.org/ns/activitystreams#latitude":
+  label:
+    en: Latitude
+  description:
+    en: >-
+      The latitude of a place
+  range:
+    - "http://www.w3.org/2001/XMLSchema#float"
+  multiple: false
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-latitude"
+
+"https://www.w3.org/ns/activitystreams#longitude":
+  label:
+    en: Longitude
+  description:
+    en: >-
+      The longitude of a place
+  range:
+    - "http://www.w3.org/2001/XMLSchema#float"
+  multiple: false
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-longitude"
+
+"https://www.w3.org/ns/activitystreams#radius":
+  label:
+    en: Radius
+  description:
+    en: >-
+      The radius from the given latitude and longitude for a Place. The units is
+      expressed by the units property. If units is not specified, the default is
+      assumed to be "m" indicating "meters".
+  range:
+    - "http://www.w3.org/2001/XMLSchema#float"
+  multiple: false
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-radius"
+
+"https://www.w3.org/ns/activitystreams#units":
+  label:
+    en: Units
+  description:
+    en: >-
+      Specifies the measurement units for the radius and altitude properties on
+      a Place object. If not specified, the default is assumed to be "m" for
+      "meters".
+  range:
+    - "http://www.w3.org/2001/XMLSchema#string"
+    - "http://www.w3.org/2001/XMLSchema#anyURI"
+  multiple: false
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-units"
+
+# Standard: Profile
+
+"https://www.w3.org/ns/activitystreams#describes":
+  label:
+    en: Describes
+  description:
+    en: >-
+      On a Profile object, the describes property identifies the object
+      described by the Profile.
+  range:
+    - "https://www.w3.org/ns/activitystreams#Object"
+  multiple: false
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-describes"
+
+# Standard: Tombstone
+
+"https://www.w3.org/ns/activitystreams#formerType":
+  label:
+    en: Former type
+  description:
+    en: >-
+      On a Tombstone object, the formerType property identifies the type of the
+      object that was deleted.
+  range:
+    - "https://www.w3.org/ns/activitystreams#Object"
+  multiple: true
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-formertype"
+
+"https://www.w3.org/ns/activitystreams#deleted":
+  label:
+    en: Deleted
+  description:
+    en: >-
+      On a Tombstone object, the deleted property is a timestamp for when the
+      object was deleted.
+  range:
+    - "http://www.w3.org/2001/XMLSchema#dateTime"
+  multiple: false
+  source: "https://www.w3.org/TR/activitystreams-vocabulary/#dfn-deleted"
 
 # Extensions: http://joinmastodon.org/ns#
 

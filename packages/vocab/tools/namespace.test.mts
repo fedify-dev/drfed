@@ -24,6 +24,7 @@ import {
   differencesOf,
   documentOf,
   fragmentOf,
+  labelOf,
   messagesOf,
   rdfNamespace,
   sameSet,
@@ -258,5 +259,21 @@ describe("anchorNamespace", () => {
     assert.deepEqual(findings.get(`${EX}d`)?.problems, [
       "source has no fragment",
     ]);
+  });
+});
+
+describe("labelOf", () => {
+  it("separates the words of a term and capitalizes the first", () => {
+    assert.equal(labelOf("inReplyTo"), "In reply to");
+    assert.equal(labelOf("tag"), "Tag");
+  });
+
+  it("writes acronyms in capitals", () => {
+    assert.equal(labelOf("url"), "URL");
+    assert.equal(labelOf("proxyUrl"), "Proxy URL");
+    assert.equal(
+      labelOf("oauthAuthorizationEndpoint"),
+      "OAuth authorization endpoint",
+    );
   });
 });

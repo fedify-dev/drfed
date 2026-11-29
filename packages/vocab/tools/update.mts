@@ -17,8 +17,9 @@
 
 /**
  * Writes into the known property catalog the field values that the
- * namespaces in *namespaces.mts* give, and lists what no field value can
- * fix, such as an IRI that its namespace does not define.
+ * namespaces in *namespaces.mts* give, adds the entries they define and it
+ * lacks, and lists what no field value can fix, such as an IRI that its
+ * namespace does not define.
  */
 import { readFile, writeFile } from "node:fs/promises";
 import process from "node:process";
@@ -62,6 +63,12 @@ const main = async (): Promise<number> => {
   );
   for (const { iri, field, value, origin } of plan.accepted) {
     console.log(`  ${iri}: ${field} is now ${quote(value)}, from ${origin}`);
+  }
+  if (plan.added.length > 0) {
+    console.log(`Added ${entries(plan.added.length)}:`);
+    for (const { iri, origin } of plan.added) {
+      console.log(`  ${iri}, from ${origin}`);
+    }
   }
   if (plan.unresolved.length === 0) return 0;
   console.error("\nLeft for a person to resolve:");

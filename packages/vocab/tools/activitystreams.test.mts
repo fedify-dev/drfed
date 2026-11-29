@@ -22,6 +22,7 @@ import type { CatalogEntry } from "./namespace.mts";
 
 const AS = "https://www.w3.org/ns/activitystreams#";
 const LDP = "http://www.w3.org/ns/ldp#";
+const XSD = "http://www.w3.org/2001/XMLSchema#";
 const VOCABULARY = "https://www.w3.org/TR/activitystreams-vocabulary/";
 const ACTIVITYPUB = "https://www.w3.org/TR/activitypub/";
 
@@ -34,14 +35,19 @@ const DOCUMENTS = new Map([
         ldp: LDP,
         Object: "as:Object",
         Link: "as:Link",
-        xsd: "http://www.w3.org/2001/XMLSchema#",
+        xsd: XSD,
         items: "as:items",
         units: "as:units",
+        radius: "as:radius",
+        blend: "as:blend",
         mediaType: "as:mediaType",
         oddity: "as:oddity",
         actor: { "@id": "as:actor", "@type": "@id" },
         name: "as:name",
         inbox: { "@id": "ldp:inbox", "@type": "@id" },
+        orderedItems: "as:items",
+        source: "as:source",
+        uploadMedia: "as:uploadMedia",
       },
     }),
   ],
@@ -53,8 +59,14 @@ const DOCUMENTS = new Map([
       <a id="inbox" href="${ACTIVITYPUB}#inbox">inbox</a>
       <a id="items" href="${VOCABULARY}#dfn-items">items</a>
       <a id="units" href="${VOCABULARY}#dfn-units">units</a>
+      <a id="radius" href="${VOCABULARY}#dfn-radius">radius</a>
+      <a id="blend" href="${VOCABULARY}#dfn-blend">blend</a>
       <a id="mediaType" href="${VOCABULARY}#dfn-mediatype">mediaType</a>
       <a id="oddity" href="${VOCABULARY}#dfn-oddity">oddity</a>
+      <a id="author" href="${VOCABULARY}#dfn-author">author</a>
+      <a id="orderedItems" href="${VOCABULARY}#dfn-ordereditems">orderedItems</a>
+      <a id="source" href="${ACTIVITYPUB}#source">source</a>
+      <a id="uploadMedia" href="${ACTIVITYPUB}#uploadMedia">uploadMedia</a>
     </section>`,
   ],
   [
@@ -73,6 +85,8 @@ const DOCUMENTS = new Map([
     ${[
       ["items", "Object | Link | Ordered List of [ Object | Link ]"],
       ["units", '"cm" | " feet" | xsd:anyURI'],
+      ["radius", "xsd:float [>= 0.0f]"],
+      ["blend", "MIME Media Type | xsd:anyURI"],
       ["mediatype", "MIME Media Type"],
       ["oddity", "anyURI"],
     ]
@@ -91,7 +105,11 @@ const DOCUMENTS = new Map([
     `<dl>
       <dt id="inbox">inbox</dt><dd>A reference to an OrderedCollection.</dd>
       <dt id="outbox">outbox</dt><dd>An OrderedCollection.</dd>
-    </dl>`,
+    </dl>
+    <section id="source-property">
+      <h3>3.3 The source property</h3>
+      <p>Conveys the source of the content.</p>
+    </section>`,
   ],
 ]);
 
@@ -193,17 +211,32 @@ describe("activityStreams", () => {
     assert.deepEqual(findings.get(`${AS}mediaType`)?.expected.range, []);
   });
 
-  it("gives no range when part of it has no IRI", async () => {
+  it("reads quoted values as strings and restricted datatypes as theirs", async () => {
     const findings = await findingsOf({
       [`${AS}units`]: entryAt(`${VOCABULARY}#dfn-units`),
+      [`${AS}radius`]: entryAt(`${VOCABULARY}#dfn-radius`),
+    });
+    assert.deepEqual(findings.get(`${AS}units`)?.expected.range, [
+      `${XSD}string`,
+      `${XSD}anyURI`,
+    ]);
+    assert.deepEqual(findings.get(`${AS}units`)?.problems, []);
+    assert.deepEqual(findings.get(`${AS}radius`)?.expected.range, [
+      `${XSD}float`,
+    ]);
+  });
+
+  it("gives no range when part of it has no IRI", async () => {
+    const findings = await findingsOf({
+      [`${AS}blend`]: entryAt(`${VOCABULARY}#dfn-blend`),
       [`${AS}oddity`]: entryAt(`${VOCABULARY}#dfn-oddity`),
     });
     assert.equal(
-      "range" in (findings.get(`${AS}units`)?.expected ?? {}),
+      "range" in (findings.get(`${AS}blend`)?.expected ?? {}),
       false,
     );
-    assert.deepEqual(findings.get(`${AS}units`)?.problems, [
-      'the Activity Vocabulary range has "\\"cm\\"", "\\" feet\\"", which the namespace context gives no IRI for, so range is not checked',
+    assert.deepEqual(findings.get(`${AS}blend`)?.problems, [
+      'the Activity Vocabulary range has "MIME Media Type", which the namespace context gives no IRI for, so range is not checked',
     ]);
     assert.equal(
       "range" in (findings.get(`${AS}oddity`)?.expected ?? {}),
@@ -219,5 +252,57 @@ describe("activityStreams", () => {
     assert.deepEqual(findings.get(`${AS}missing`)?.problems, [
       "the Activity Streams namespace does not define it as a property",
     ]);
+  });
+
+  it("adds every property term with an IRI that the catalog lacks", async () => {
+    const additions = await activityStreams.missing!(
+      new Map([[`${AS}actor`, entryAt(`${VOCABULARY}#dfn-actor`)]]),
+      DOCUMENTS,
+    );
+    assert.equal(additions.has(`${AS}actor`), false);
+    assert.deepEqual(additions.get(`${AS}items`), {
+      origin: "the Activity Vocabulary",
+      entry: {
+        label: { en: "Items" },
+        description: { en: "Notes." },
+        range: [`${AS}Object`, `${AS}Link`],
+        multiple: true,
+        source: `${VOCABULARY}#dfn-items`,
+      },
+      problems: [],
+    });
+    assert.deepEqual(additions.get(`${LDP}inbox`)?.entry, {
+      label: { en: "Inbox" },
+      description: { en: "A reference to an OrderedCollection." },
+      source: `${ACTIVITYPUB}#inbox`,
+    });
+    // `author` has no IRI, and `orderedItems` shares that of `items`.
+    assert.equal(
+      [...additions.keys()].some((iri) => iri.endsWith("author")),
+      false,
+    );
+    assert.equal(additions.has(`${AS}orderedItems`), false);
+  });
+
+  it("finds the only ActivityPub definition of a term linked elsewhere", async () => {
+    const additions = await activityStreams.missing!(new Map(), DOCUMENTS);
+    assert.deepEqual(additions.get(`${AS}source`)?.entry, {
+      label: { en: "Source" },
+      description: { en: "Conveys the source of the content." },
+      source: `${ACTIVITYPUB}#source-property`,
+    });
+  });
+
+  it("adds no entry for a term whose definition gives no description", async () => {
+    const additions = await activityStreams.missing!(new Map(), DOCUMENTS);
+    assert.deepEqual(additions.get(`${AS}uploadMedia`), {
+      origin: "ActivityPub",
+      entry: undefined,
+      problems: [
+        `ActivityPub defines no uploadMedia, which the namespace links to ${ACTIVITYPUB}#uploadMedia`,
+      ],
+    });
+    assert.equal(additions.get(`${AS}name`)?.entry, undefined);
+    assert.equal(additions.get(`${AS}name`)?.problems.length, 1);
   });
 });

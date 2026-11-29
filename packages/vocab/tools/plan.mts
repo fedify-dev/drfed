@@ -18,10 +18,17 @@
  * Plans an update of the known property catalog from the namespaces'
  * findings: which field values to write, and what is left for a person.
  */
-import { FIELD_ORDER, parseCatalog, updateCatalog } from "./catalog.mts";
+import {
+  FIELD_ORDER,
+  type NewCatalogEntry,
+  addEntries,
+  parseCatalog,
+  updateCatalog,
+} from "./catalog.mts";
 import {
   type CatalogEntry,
   type Expectation,
+  type NewEntry,
   differencesOf,
   quote,
   sameValue,
@@ -42,6 +49,8 @@ export interface Plan {
   readonly text: string;
   /** The field values written, in catalog order. */
   readonly accepted: readonly Proposal[];
+  /** The entries added, in the order the namespaces give them. */
+  readonly added: readonly (NewCatalogEntry & { readonly origin: string })[];
   /** What no field value fixes, for a person to resolve. */
   readonly unresolved: readonly string[];
 }
@@ -123,17 +132,50 @@ const updatesOf = (
   );
 
 const problemsOf = (reports: readonly Report[]): readonly string[] =>
-  reports.flatMap(({ name, findings }) =>
+  reports.flatMap(({ name, findings, additions }) =>
     findings instanceof Error
       ? [`${name}: ${findings.message}`]
-      : [...findings].flatMap(([iri, { problems }]) =>
+      : [...findings, ...(additions ?? [])].flatMap(([iri, { problems }]) =>
           problems.map((problem) => `${name}: ${iri}: ${problem}`),
         ),
   );
 
+// The entries that the namespaces add, each after the last entry its
+// namespace covers, which is the last one it has findings about, so that a
+// namespace's entries stay together.  When namespaces add the same IRI, the
+// first one's entry is added.
+const additionsOf = (
+  reports: readonly Report[],
+): readonly (NewCatalogEntry & { readonly origin: string })[] => {
+  const all = reports.flatMap(({ findings, additions }) => {
+    const after =
+      findings instanceof Error ? undefined : [...findings.keys()].at(-1);
+    return [...(additions ?? [])].flatMap(([iri, { origin, entry }]) =>
+      entry === undefined ? [] : [{ iri, entry, after, origin }],
+    );
+  });
+  return [...Map.groupBy(all, ({ iri }) => iri).values()].map(
+    ([first]) => first!,
+  );
+};
+
+// The fields of a new entry that the catalog compares, as an expectation.
+const expectationOf = ({
+  description,
+  range,
+  multiple,
+  source,
+}: NewEntry): Expectation => ({
+  description: description.en,
+  range: range ?? [],
+  ...(multiple === undefined ? {} : { multiple }),
+  source,
+});
+
 /**
  * Plans the update of a catalog, and confirms that the rewritten catalog has
- * the planned values.
+ * the planned values: the field values of its entries, and the entries that
+ * namespaces define and it lacks.
  * @returns The plan.
  * @throws {Error} When the rewritten catalog lacks a planned value.
  */
@@ -149,12 +191,19 @@ export const planUpdate = (text: string, reports: readonly Report[]): Plan => {
     ),
   );
   const updates = updatesOf(accepted);
-  const rewritten = updateCatalog(text, updates);
+  const added = additionsOf(reports);
+  const rewritten = addEntries(updateCatalog(text, updates), added);
   const result = parseCatalog(rewritten);
-  const unapplied = [...updates].filter(
-    ([iri, fields]) =>
-      Object.keys(differencesOf(result.get(iri)!, fields)).length > 0,
-  );
+  const unapplied = [
+    ...updates,
+    ...added.map(({ iri, entry }) => [iri, expectationOf(entry)] as const),
+  ].filter(([iri, fields]) => {
+    const entry = result.get(iri);
+    return (
+      entry === undefined ||
+      Object.keys(differencesOf(entry, fields)).length > 0
+    );
+  });
   if (unapplied.length > 0) {
     throw new Error(
       `The update did not produce the values for ${unapplied.map(([iri]) => iri).join(", ")} in the catalog.`,
@@ -163,6 +212,7 @@ export const planUpdate = (text: string, reports: readonly Report[]): Plan => {
   return {
     text: rewritten,
     accepted,
+    added,
     unresolved: [
       ...problemsOf(reports),
       ...proposals

@@ -249,4 +249,45 @@ describe("parseActivityPub", () => {
       ]),
     );
   });
+
+  it("maps the anchors of property sections to their paragraphs", () => {
+    const html = `
+      <section id="source-property">
+        <h3><span class="secno">3.3 </span>The source property</h3>
+        <p>ActivityPub supplies the <code>source</code> property.</p>
+        <div class="example"><p>An example.</p></div>
+        <p>Its value is an object.</p>
+      </section>
+      <section id="untitled"><p>No heading.</p></section>
+      <section id="overview">
+        <h3>Overview</h3>
+        <p>Not a property.</p>
+      </section>
+      <section id="empty"><h3>The empty property</h3></section>
+      <section id="likes">
+        <h3><span class="secno">5.7 </span>Likes Collection</h3>
+        <p>Every object MAY have a <code>likes</code> collection.</p>
+      </section>`;
+    assert.deepEqual(
+      parseActivityPub(html),
+      new Map([
+        [
+          "source-property",
+          {
+            anchor: "source-property",
+            term: "source",
+            text: "ActivityPub supplies the source property. Its value is an object.",
+          },
+        ],
+        [
+          "likes",
+          {
+            anchor: "likes",
+            term: "likes",
+            text: "Every object MAY have a likes collection.",
+          },
+        ],
+      ]),
+    );
+  });
 });

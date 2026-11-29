@@ -36,12 +36,15 @@ that share a label but expand to different IRIs are separate entries.
 The catalog is not a validation rule.  An unlisted IRI returns `undefined`,
 which only means there is no metadata for it, and a listed entry does not mean
 that the document checker accepts every value its range allows.  The catalog
-holds the properties the checker has rules for and the extension properties
-that Mastodon, Misskey, GoToSocial, Pleroma, Akkoma, Lemmy, PieFed, Mbin,
-Pixelfed, and Loops send.  The object and its entries are frozen, and the
-object has no prototype.
+holds every property term of the Activity Streams namespace that its context
+gives an IRI, and the extension properties that Mastodon, Misskey, GoToSocial,
+Pleroma, Akkoma, Lemmy, PieFed, Mbin, Pixelfed, and Loops send.  The object and
+its entries are frozen, and the object has no prototype.
 
-To add or change an entry, edit *src/properties.yaml*:
+`mise run update:known-properties` adds a property term of the Activity
+Streams namespace that the catalog lacks, as described under
+[namespace checks](#namespace-checks).  To add any other entry or change one,
+edit *src/properties.yaml*:
 
  -  Key the entry by the IRI the vocabulary's context produces, written out in
     full.  For an implementation's extension, that is the IRI its own
@@ -71,7 +74,8 @@ Namespace checks
 `mise run check:known-properties` fetches what the namespaces of the
 entries publish and compares the entries with it, and
 `mise run update:known-properties` writes the values they give into
-*src/properties.yaml*, rewriting only the lines of the fields it changes.  Both
+*src/properties.yaml*, rewriting only the lines of the fields it changes, and
+adds the terms of the Activity Streams namespace that the catalog lacks.  Both
 need network access, and retry a request three times when it fails for a
 network problem: its connection fails or breaks, it times out, or it is
 answered 408, 429, 500, 502, 503, or 504.  On GitHub Actions, where
@@ -92,12 +96,25 @@ reads what it publishes:
     <https://www.w3.org/ns/activitystreams> and the definitions it links its
     terms to.  The IRI must be a property term of the namespace, and the
     definition gives `description`, unless `source` points to the definition
-    of another term.  An Activity Vocabulary definition also gives
-    `multiple`, the anchor of `source`, and `range`: the IRIs of its types,
-    an ordered list of them read as its members, or none when the range is
-    only prose such as `MIME Media Type`.  A range with a type the context
+    of another term.  An ActivityPub definition is an item of a definition
+    list or, as for `source` and `likes`, a section of its own whose heading
+    names the property or its collection; a section gives the text of its
+    paragraphs, without its examples and notes.  An Activity Vocabulary
+    definition also gives `multiple`, the anchor of `source`, and `range`: the
+    IRIs of its types, an ordered list of them read as its members, or none
+    when the range is only prose such as `MIME Media Type`.  A quoted value
+    such as `"cm"` is read as `xsd:string`, and a restricted datatype such as
+    `xsd:float [>= 0.0f]` as its datatype.  A range with a type the context
     gives no IRI for, or with prose beside types, is reported and not
-    checked.
+    checked.  The catalog must hold every property term of the namespace that
+    the context gives an IRI, and the check fails on one it lacks.  The
+    update adds it with the values of the definition the namespace links it
+    to, or of the term's only ActivityPub definition when the link points
+    elsewhere, as it does for `source`, and with a label made of the term,
+    such as `In reply to` for `inReplyTo` and `Proxy URL` for `proxyUrl`.  It
+    adds the entries after the last one the namespace covers, from where they
+    may be moved.  A term without such a definition, such as `uploadMedia`,
+    which ActivityPub does not define, is listed for a person to add.
  -  A JSON-LD context, such as GoToSocial's: a term of the context must expand
     to the entry's IRI.  It gives no values.
  -  An RDF vocabulary in JSON-LD or Turtle, such as vCard: the vocabulary must
@@ -127,10 +144,10 @@ Besides the two commands, that list, and the catalog paths they share,
 namespaces publish, the kinds of namespace above, `collectReports()`, which
 fetches with the retries above and takes a `fetch` and a `sleep` to use instead
 of the global ones, `summarizeReports()`, which decides what the check prints
-and whether it passes, `planUpdate()`, and `updateCatalog()`, which rewrites
-the catalog's text.  None of these modules reads or writes a file or loads a
-remote JSON-LD context.  *tools/compile.mts* is the build's part: the `tsdown`
-plugin that validates *src/properties.yaml* against its schema and turns it into
-a module, and `compileCatalog()`, which the commands also use to validate the
-catalog.  *tools/* is not published, so the parsers it uses stay development
-dependencies.
+and whether it passes, `planUpdate()`, and `updateCatalog()` and
+`addEntries()`, which rewrite the catalog's text.  None of these modules reads
+or writes a file or loads a remote JSON-LD context.  *tools/compile.mts* is the
+build's part: the `tsdown` plugin that validates *src/properties.yaml* against
+its schema and turns it into a module, and `compileCatalog()`, which the
+commands also use to validate the catalog.  *tools/* is not published, so the
+parsers it uses stay development dependencies.

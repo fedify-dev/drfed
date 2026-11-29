@@ -64,6 +64,24 @@ export interface Finding {
   readonly problems: readonly string[];
 }
 
+/** A catalog entry as an update adds it, with every field it writes. */
+export interface NewEntry extends CatalogEntry {
+  readonly label: { readonly en: string };
+}
+
+/** What a namespace finds about a term it defines that the catalog lacks. */
+export interface Addition {
+  /** Where the values come from, as reports name it. */
+  readonly origin: string;
+  /**
+   * The entry to add, or `undefined` when the namespace does not give the
+   * fields that every entry needs.
+   */
+  readonly entry: NewEntry | undefined;
+  /** What is wrong with the entry that no field value can fix. */
+  readonly problems: readonly string[];
+}
+
 /** A document that a namespace reads. */
 export interface DocumentRequest {
   readonly url: string;
@@ -84,6 +102,16 @@ export interface Namespace {
     entries: ReadonlyMap<string, CatalogEntry>,
     documents: ReadonlyMap<string, string>,
   ) => ReadonlyMap<string, Finding> | Promise<ReadonlyMap<string, Finding>>;
+  /**
+   * Reads the fetched documents and finds about each term the namespace
+   * defines that the whole catalog has no entry for, for a namespace whose
+   * every term the catalog holds.  Without it, the catalog may leave terms
+   * out.
+   */
+  readonly missing?: (
+    catalog: ReadonlyMap<string, CatalogEntry>,
+    documents: ReadonlyMap<string, string>,
+  ) => ReadonlyMap<string, Addition> | Promise<ReadonlyMap<string, Addition>>;
 }
 
 /** What every generic kind of namespace needs to know. */
@@ -113,6 +141,29 @@ export const documentOf = (link: string): string => {
  */
 export const fragmentOf = (link: string): string =>
   decodeURIComponent(new URL(link).hash.slice(1));
+
+// The words of a term that a label writes as an acronym or a name, keyed by
+// their lowercase spelling.
+const LABEL_WORDS: ReadonlyMap<string, string> = new Map([
+  ["oauth", "OAuth"],
+  ["uri", "URI"],
+  ["url", "URL"],
+]);
+
+/**
+ * Makes a label from a camel-case term, as the catalog writes labels: its
+ * words in lowercase, separated by spaces, with the first capitalized, and
+ * acronyms such as URL in capitals.
+ * @returns The label, such as `In reply to` for `inReplyTo`.
+ */
+export const labelOf = (term: string): string => {
+  const words = term
+    .split(/(?=[A-Z])/u)
+    .map((word) => word.toLowerCase())
+    .map((word) => LABEL_WORDS.get(word) ?? word);
+  const [first = "", ...rest] = words;
+  return [first.charAt(0).toUpperCase() + first.slice(1), ...rest].join(" ");
+};
 
 /**
  * Formats a value for a report.

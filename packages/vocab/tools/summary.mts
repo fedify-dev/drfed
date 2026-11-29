@@ -17,7 +17,8 @@
 /**
  * Turns the reports of a check into the lines it prints and whether it
  * passes: a namespace skipped for a network problem passes with a warning
- * that names the URLs, and one that failed or whose entries differ fails.
+ * that names the URLs, and one that failed, whose entries differ, or that
+ * defines a term the catalog lacks fails.
  */
 import { type CatalogEntry, messagesOf } from "./namespace.mts";
 import { type Report, UnreachableError } from "./reports.mts";
@@ -71,8 +72,18 @@ const summaryOf =
       const messages = messagesOf(catalog.get(iri)!, finding);
       return messages.length === 0 ? [] : [[iri, messages] as const];
     });
+    const missing = [...(report.additions ?? [])].map(
+      ([iri, { origin, problems }]) =>
+        [
+          iri,
+          [
+            `the catalog has no entry for it, which ${origin} defines`,
+            ...problems,
+          ],
+        ] as const,
+    );
     const checked = findings.size;
-    if (differing.length === 0) {
+    if (differing.length === 0 && missing.length === 0) {
       return {
         passed: true,
         lines: [
@@ -83,14 +94,23 @@ const summaryOf =
         ],
       };
     }
+    const counts = [
+      ...(differing.length === 0
+        ? []
+        : [
+            `${differing.length} of ${entriesOf(checked)} ${differing.length === 1 ? "differs" : "differ"}`,
+          ]),
+      ...(missing.length === 0
+        ? []
+        : [
+            `${entriesOf(missing.length)} ${missing.length === 1 ? "is" : "are"} missing`,
+          ]),
+    ];
     return {
       passed: false,
       lines: [
-        line(
-          "error",
-          `${name}: ${differing.length} of ${entriesOf(checked)} ${differing.length === 1 ? "differs" : "differ"}.`,
-        ),
-        ...differing.flatMap(([iri, messages]) =>
+        line("error", `${name}: ${counts.join(", and ")}.`),
+        ...[...differing, ...missing].flatMap(([iri, messages]) =>
           messages.map((message) =>
             line("error", `  ${iri}: ${message}`, true),
           ),

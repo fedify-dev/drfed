@@ -29,7 +29,7 @@ import {
   parseDocument,
 } from "yaml";
 
-import type { CatalogEntry, Expectation } from "./namespace.mts";
+import type { CatalogEntry, Expectation, NewEntry } from "./namespace.mts";
 
 /** The order of an entry's fields, which new fields are inserted in. */
 export const FIELD_ORDER = [
@@ -247,6 +247,92 @@ export const updateCatalog = (
       );
     }
     return entryEdits(text, entry, fields);
+  });
+  return edits
+    .toSorted(
+      (left, right) => right.start - left.start || right.order - left.order,
+    )
+    .reduce(
+      (result, edit) =>
+        `${result.slice(0, edit.start)}${edit.text}${result.slice(edit.end)}`,
+      text,
+    );
+};
+
+/** An entry to add to the catalog, and where. */
+export interface NewCatalogEntry {
+  readonly iri: string;
+  readonly entry: NewEntry;
+  /**
+   * The IRI of the entry that the new one follows, or `undefined` to add it
+   * at the end of the catalog.
+   */
+  readonly after: string | undefined;
+}
+
+// A label that YAML reads back as the same string without quotes.
+const isPlainLabel = (value: string): boolean =>
+  /^[A-Za-z](?:[\w ]*\w)?$/u.test(value);
+
+const renderEntry = ({ iri, entry }: NewCatalogEntry): string => {
+  const label = isPlainLabel(entry.label.en)
+    ? entry.label.en
+    : JSON.stringify(entry.label.en);
+  return [
+    `${JSON.stringify(iri)}:\n`,
+    `${INDENT}label:\n${INDENT}${INDENT}en: ${label}\n`,
+    `${INDENT}description:\n`,
+    renderFolded("en", entry.description.en, `${INDENT}${INDENT}`),
+    entry.range === undefined ? "" : renderField("range", entry.range, INDENT),
+    entry.multiple === undefined
+      ? ""
+      : renderField("multiple", entry.multiple, INDENT),
+    renderField("source", entry.source, INDENT),
+  ].join("");
+};
+
+/**
+ * Adds entries to the catalog, each after the entry it names, separated by
+ * a blank line, in the order given when several follow the same entry.  The
+ * fields are written in the usual field order, and the description is
+ * folded as {@link updateCatalog} folds it.
+ * @returns The rewritten catalog.
+ * @throws {Error} When the catalog does not parse, already has an entry for
+ *   an IRI, or has no entry that a new one follows.
+ */
+export const addEntries = (
+  text: string,
+  additions: readonly NewCatalogEntry[],
+): string => {
+  const document = parseDocument(text, { uniqueKeys: true });
+  const [error] = document.errors;
+  if (error !== undefined) {
+    throw new Error(`The catalog does not parse: ${error.message}`);
+  }
+  const root = document.contents;
+  if (!isMap(root)) throw new TypeError("The catalog is not a mapping.");
+  const edits = additions.map((addition, order): Edit => {
+    if (pairOf(root, addition.iri) !== undefined) {
+      throw new Error(`The catalog already has an entry ${addition.iri}.`);
+    }
+    const previous =
+      addition.after === undefined
+        ? (root.items as Pair<Node, Node>[]).at(-1)
+        : pairOf(root, addition.after);
+    if (previous === undefined && addition.after !== undefined) {
+      throw new Error(`The catalog has no entry ${addition.after}.`);
+    }
+    const at =
+      previous === undefined ? text.length : rangeOf(previous.value)[2]!;
+    // An entry that ends the file without a line break ends its line, which
+    // the blank line before the new entry must not continue.
+    const separator = at > 0 && text[at - 1] !== "\n" ? "\n\n" : "\n";
+    return {
+      start: at,
+      end: at,
+      text: `${at === 0 ? "" : separator}${renderEntry(addition)}`,
+      order,
+    };
   });
   return edits
     .toSorted(

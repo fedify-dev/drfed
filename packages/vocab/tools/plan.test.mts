@@ -152,4 +152,51 @@ describe("planUpdate", () => {
       "Three: skipped, since a network problem kept https://example.org/doc from being fetched after 3 retries",
     ]);
   });
+
+  it("adds the entries a namespace lacks after the last one it covers", () => {
+    const added = "https://example.org/ns#b";
+    const plan = planUpdate(`${catalogWith()}\n# Next\n`, [
+      {
+        ...reportOf("One", {}),
+        additions: new Map([
+          [
+            added,
+            {
+              origin: "One",
+              entry: {
+                label: { en: "B" },
+                description: { en: "Added." },
+                source: "https://example.org/doc#b",
+              },
+              problems: ["its range is prose"],
+            },
+          ],
+          [
+            "https://example.org/ns#c",
+            { origin: "One", entry: undefined, problems: ["not defined"] },
+          ],
+        ]),
+      },
+    ]);
+    assert.equal(
+      plan.text,
+      `${catalogWith()}\n${[
+        `"${added}":`,
+        "  label:",
+        "    en: B",
+        "  description:",
+        "    en: >-",
+        "      Added.",
+        '  source: "https://example.org/doc#b"',
+      ].join("\n")}\n\n# Next\n`,
+    );
+    assert.deepEqual(
+      plan.added.map(({ iri, origin }) => [iri, origin]),
+      [[added, "One"]],
+    );
+    assert.deepEqual(plan.unresolved, [
+      `One: ${added}: its range is prose`,
+      "One: https://example.org/ns#c: not defined",
+    ]);
+  });
 });

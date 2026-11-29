@@ -38,6 +38,9 @@ const RANGE_SEPARATOR = "|";
 const ORDERED_LIST = /^Ordered List of \[(?<members>.*)\]$/u;
 const COMPACT_IRI = /^(?<prefix>[a-z][\w-]*):(?<local>\w+)$/iu;
 const FIELD_LABEL = /^(?<label>[A-Za-z ]+):$/u;
+const HEADING = /^h[1-6]$/u;
+const PROPERTY_HEADING =
+  /^(?:[\d.]+ )?(?:The (?<property>\w+) property|(?<collection>\w+) Collection)$/u;
 
 /** A property term that the namespace document lists. */
 export interface NamespaceTerm {
@@ -325,35 +328,85 @@ const nextElementOf = (
     .slice(siblings.indexOf(node) + 1)
     .find((sibling) => "tagName" in sibling);
 
+const listDefinitions = (
+  nodes: readonly Node[],
+): readonly ActivityPubDefinition[] =>
+  nodes.filter(isElement("dl")).flatMap((list) =>
+    list.childNodes.filter(isElement("dt")).flatMap((term) => {
+      const anchor = attributeOf(term, "id");
+      const description = nextElementOf(list.childNodes, term);
+      return anchor === undefined ||
+        anchor === "" ||
+        description === undefined ||
+        !isElement("dd")(description)
+        ? []
+        : [
+            {
+              anchor,
+              term: normalizeText(textOf(term)),
+              text: normalizeText(textOf(description)),
+            },
+          ];
+    }),
+  );
+
+// The term that a section heading names: `source` for `3.3 The source
+// property`, or `likes` for `5.7 Likes Collection`.
+const termOfHeading = (heading: string): string | undefined => {
+  const groups = PROPERTY_HEADING.exec(heading)?.groups;
+  const collection = groups?.["collection"];
+  return (
+    groups?.["property"] ??
+    (collection === undefined
+      ? undefined
+      : collection.charAt(0).toLowerCase() + collection.slice(1))
+  );
+};
+
+// A section that defines one property in its paragraphs, as 3.3 does
+// `source` and 5.7 does `likes`.
+const sectionDefinitions = (
+  nodes: readonly Node[],
+): readonly ActivityPubDefinition[] =>
+  nodes.filter(isElement("section")).flatMap((section) => {
+    const anchor = attributeOf(section, "id");
+    const heading = section.childNodes.find(
+      (child) => "tagName" in child && HEADING.test(child.tagName),
+    );
+    const term =
+      heading === undefined
+        ? undefined
+        : termOfHeading(normalizeText(textOf(heading)));
+    const paragraphs = section.childNodes.filter(isElement("p"));
+    return anchor === undefined ||
+      anchor === "" ||
+      term === undefined ||
+      paragraphs.length === 0
+      ? []
+      : [
+          {
+            anchor,
+            term,
+            text: normalizeText(paragraphs.map(textOf).join(" ")),
+          },
+        ];
+  });
+
 /**
- * Maps the anchor of every term ActivityPub defines in a list to it.
+ * Maps the anchor of every term ActivityPub defines, in a definition list or
+ * in a section of its own, to it.  A section is one whose heading names a
+ * property, as `The source property` does, or a collection, as
+ * `Likes Collection` does, and it gives the text of its own paragraphs, not
+ * of its examples or notes.
  * @returns The definitions keyed by anchor.
  */
 export const parseActivityPub = (
   html: string,
-): ReadonlyMap<string, ActivityPubDefinition> =>
-  new Map(
-    descendantsOf(parse(html))
-      .filter(isElement("dl"))
-      .flatMap((list) =>
-        list.childNodes.filter(isElement("dt")).flatMap((term) => {
-          const anchor = attributeOf(term, "id");
-          const description = nextElementOf(list.childNodes, term);
-          return anchor === undefined ||
-            anchor === "" ||
-            description === undefined ||
-            !isElement("dd")(description)
-            ? []
-            : [
-                [
-                  anchor,
-                  {
-                    anchor,
-                    term: normalizeText(textOf(term)),
-                    text: normalizeText(textOf(description)),
-                  },
-                ] as const,
-              ];
-        }),
-      ),
+): ReadonlyMap<string, ActivityPubDefinition> => {
+  const nodes = descendantsOf(parse(html));
+  return new Map(
+    [...listDefinitions(nodes), ...sectionDefinitions(nodes)].map(
+      (definition) => [definition.anchor, definition] as const,
+    ),
   );
+};

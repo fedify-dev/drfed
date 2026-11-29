@@ -21,6 +21,7 @@
 import { setTimeout } from "node:timers/promises";
 
 import type {
+  Addition,
   CatalogEntry,
   DocumentRequest,
   Finding,
@@ -84,6 +85,12 @@ export interface Report {
    * being fetched.
    */
   readonly findings: ReadonlyMap<string, Finding> | Error;
+  /**
+   * The terms the namespace defines that the catalog lacks, keyed by IRI,
+   * when the namespace has {@link Namespace.missing} and its findings could
+   * be made.
+   */
+  readonly additions?: ReadonlyMap<string, Addition>;
 }
 
 // The failures that another attempt may not repeat: the request did not
@@ -266,7 +273,7 @@ const reportOf =
   ) =>
   async (namespace: Namespace): Promise<Report> => {
     const entries = coveredBy(catalog, namespace);
-    if (entries.size === 0) {
+    if (entries.size === 0 && namespace.missing === undefined) {
       return { name: namespace.name, findings: new Map() };
     }
     const documents = await documentsOf(namespace, load);
@@ -277,6 +284,9 @@ const reportOf =
       return {
         name: namespace.name,
         findings: await namespace.find(entries, documents),
+        ...(namespace.missing === undefined
+          ? {}
+          : { additions: await namespace.missing(catalog, documents) }),
       };
     } catch (error) {
       return { name: namespace.name, findings: errorOf(error) };

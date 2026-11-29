@@ -29,6 +29,7 @@ import {
   resolveRange,
 } from "./documents.mts";
 import {
+  type Addition,
   type CatalogEntry,
   type Finding,
   HTML,
@@ -38,6 +39,7 @@ import {
   documentOf,
   findingsOf,
   fragmentOf,
+  labelOf,
 } from "./namespace.mts";
 
 const NAMESPACE_URL = "https://www.w3.org/ns/activitystreams";
@@ -74,11 +76,22 @@ const withAnchor = (source: string, anchor: string): string => {
   return url.href;
 };
 
-// A written range that names no type by nature: a quoted value such as
-// `"cm"`, or prose such as `MIME Media Type` that names no compact IRI.
+const XSD_STRING = "xsd:string";
+const QUOTED = /^".*"$/u;
+const FACETED = /^(?<type>[A-Za-z][\w-]*:\w+) \[[^\]]*\]$/u;
+
+// The type that a written range names: `xsd:string` for a quoted value such
+// as `"cm"`, which is a string, and the datatype of a restricted one such as
+// `xsd:float [>= 0.0f]`, whose values are of that datatype.
+const typeOf = (written: string): string =>
+  QUOTED.test(written)
+    ? XSD_STRING
+    : (FACETED.exec(written)?.groups?.["type"] ?? written);
+
+// A written range that names no type by nature: prose such as
+// `MIME Media Type` that names no compact IRI.
 const isProse = (written: string): boolean =>
-  written.startsWith('"') ||
-  (!/^[A-Za-z][\w-]*:/u.test(written) && /[\s[]/u.test(written));
+  !/^[A-Za-z][\w-]*:/u.test(written) && /[\s[]/u.test(written);
 
 // What the written ranges of a definition give: the IRIs of all of them, an
 // empty range when every one is prose that names no type, or, when some of
@@ -88,7 +101,7 @@ const rangeOf = (
   written: readonly string[],
   terms: ReadonlyMap<string, string>,
 ): Pick<Finding, "expected" | "problems"> => {
-  const resolved = written.map((range) => resolveRange(terms)(range));
+  const resolved = written.map((range) => resolveRange(terms)(typeOf(range)));
   const unresolved = written.filter(
     (_, index) => resolved[index] === undefined,
   );
@@ -197,6 +210,86 @@ const findingOf =
             );
   };
 
+// The definition of a term in ActivityPub: the one at the anchor the
+// namespace links the term to, or, when the anchor defines nothing or
+// another term, the only definition of the term, as for `source`, which the
+// namespace links to `#source` and ActivityPub defines at `#source-property`.
+const activityPubDefinitionOf = (
+  definitions: Definitions,
+  term: NamespaceTerm,
+): ActivityPubDefinition | undefined => {
+  const linked = definitions.activityPub.get(fragmentOf(term.definition));
+  if (linked?.term === term.term) return linked;
+  const named = [...definitions.activityPub.values()].filter(
+    (definition) => definition.term === term.term,
+  );
+  return named.length === 1 ? named[0] : undefined;
+};
+
+// An addition made of a finding's values, which has an entry when they
+// include a description and a source.
+const additionOf = (finding: Finding, term: NamespaceTerm): Addition => {
+  const { description, range = [], multiple, source } = finding.expected;
+  return {
+    origin: finding.origin,
+    entry:
+      description === undefined || source === undefined
+        ? undefined
+        : {
+            label: { en: labelOf(term.term) },
+            description: { en: description },
+            ...(range.length === 0 ? {} : { range }),
+            ...(multiple === undefined ? {} : { multiple }),
+            source,
+          },
+    problems: finding.problems,
+  };
+};
+
+const missingFinding = (
+  definitions: Definitions,
+  term: NamespaceTerm,
+  iri: string,
+): Finding => {
+  const document = documentOf(term.definition);
+  if (document === vocabularyDocument) {
+    return vocabularyFinding(
+      { description: { en: "" }, source: VOCABULARY_URL },
+      definitions.vocabulary.get(iri),
+      definitions.terms,
+    );
+  }
+  if (document === activityPubDocument) {
+    const definition = activityPubDefinitionOf(definitions, term);
+    return definition === undefined
+      ? problem(
+          ACTIVITYPUB_ORIGIN,
+          `ActivityPub defines no ${term.term}, which the namespace links to ${term.definition}`,
+        )
+      : {
+          origin: ACTIVITYPUB_ORIGIN,
+          expected: {
+            description: definition.text,
+            source: withAnchor(ACTIVITYPUB_URL, definition.anchor),
+          },
+          problems: [],
+        };
+  }
+  return problem(
+    NAMESPACE_ORIGIN,
+    `the namespace links ${term.term} to ${term.definition}, which is neither the Activity Vocabulary nor ActivityPub`,
+  );
+};
+
+const definitionsOf = async (
+  documents: ReadonlyMap<string, string>,
+): Promise<Definitions> => ({
+  terms: await parseContext(JSON.parse(documentNamed(documents, "context"))),
+  namespace: parseNamespaceTerms(documentNamed(documents, "namespace")),
+  vocabulary: parseVocabulary(documentNamed(documents, "vocabulary")),
+  activityPub: parseActivityPub(documentNamed(documents, "activityPub")),
+});
+
 /**
  * The Activity Streams namespace, read through the specifications it links
  * its terms to.  It covers the entries whose `source` is the Activity
@@ -205,7 +298,9 @@ const findingOf =
  * definition gives `description`, and an Activity Vocabulary definition also
  * gives `range`, `multiple`, and the anchor of `source`.  Entries under the
  * namespace that other vocabularies coined, such as `sensitive`, are not
- * covered.
+ * covered.  The catalog holds every property term of the namespace that its
+ * context gives an IRI, and a missing one is added with the values of its
+ * definition and a label made of the term.
  */
 export const activityStreams: Namespace = {
   name: "Activity Streams",
@@ -220,15 +315,25 @@ export const activityStreams: Namespace = {
       documentOf(entry.source),
     ),
   find: async (entries, documents) =>
-    findingsOf(
-      entries,
-      findingOf({
-        terms: await parseContext(
-          JSON.parse(documentNamed(documents, "context")),
-        ),
-        namespace: parseNamespaceTerms(documentNamed(documents, "namespace")),
-        vocabulary: parseVocabulary(documentNamed(documents, "vocabulary")),
-        activityPub: parseActivityPub(documentNamed(documents, "activityPub")),
-      }),
-    ),
+    findingsOf(entries, findingOf(await definitionsOf(documents))),
+  missing: async (catalog, documents) => {
+    const definitions = await definitionsOf(documents);
+    // The namespace also lists Activity Streams 1.0 terms such as `author`,
+    // which its context gives no IRI, and terms such as `items` and
+    // `orderedItems` that share one; the first term of an IRI names it.
+    const termsByIri = Map.groupBy(
+      definitions.namespace.filter(
+        (term) => definitions.terms.get(term.term) !== undefined,
+      ),
+      (term) => definitions.terms.get(term.term)!,
+    );
+    return new Map(
+      [...termsByIri]
+        .filter(([iri]) => !catalog.has(iri))
+        .map(([iri, [term]]) => [
+          iri,
+          additionOf(missingFinding(definitions, term!, iri), term!),
+        ]),
+    );
+  },
 };

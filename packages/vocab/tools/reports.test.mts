@@ -135,6 +135,35 @@ describe("collectReports", () => {
     assert.deepEqual(requests, []);
   });
 
+  it("reads the documents of a namespace that lists missing terms", async () => {
+    const lister: Namespace = {
+      ...namespaceOf("Lister", [DOC], "https://none.example/#"),
+      missing: (catalog, documents) =>
+        new Map([
+          [
+            "https://none.example/#c",
+            {
+              origin: "Lister",
+              entry: undefined,
+              problems: [`${catalog.size}`, ...documents.values()],
+            },
+          ],
+        ]),
+    };
+    const { reports, requests } = await collect([lister]);
+    assert.deepEqual(reports[0]?.findings, new Map());
+    assert.deepEqual(
+      reports[0]?.additions,
+      new Map([
+        [
+          "https://none.example/#c",
+          { origin: "Lister", entry: undefined, problems: ["2", DOC] },
+        ],
+      ]),
+    );
+    assert.deepEqual(requests, [DOC]);
+  });
+
   it("retries a network problem and skips the namespace after the retries", async () => {
     const { reports, requests, waits } = await collect(
       [namespaceOf("One", [DOC, OTHER])],

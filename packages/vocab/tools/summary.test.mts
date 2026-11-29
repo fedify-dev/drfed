@@ -37,6 +37,16 @@ const differing: Report = {
   ]),
 };
 const failed: Report = { name: "Failed", findings: new Error("broken") };
+const lacking: Report = {
+  name: "Lacking",
+  findings: new Map([[IRI, { origin: "L", expected: {}, problems: [] }]]),
+  additions: new Map([
+    [
+      "https://example.org/ns#b",
+      { origin: "L", entry: undefined, problems: ["L defines nothing"] },
+    ],
+  ]),
+};
 const skipped: Report = {
   name: "Skipped",
   findings: new UnreachableError(
@@ -98,5 +108,26 @@ describe("summarizeReports", () => {
       ["error", "Differing: 1 of 1 entry differs.", false],
       ["error", `  ${IRI}: multiple is true, but D gives false`, true],
     ]);
+  });
+
+  it("fails a namespace that defines a term the catalog lacks", () => {
+    assert.equal(summarizeReports(CATALOG, [lacking]).passed, false);
+    assert.deepEqual(textsOf([lacking]), [
+      ["error", "Lacking: 1 entry is missing.", false],
+      [
+        "error",
+        "  https://example.org/ns#b: the catalog has no entry for it, which L defines",
+        true,
+      ],
+      ["error", "  https://example.org/ns#b: L defines nothing", true],
+    ]);
+    assert.deepEqual(
+      textsOf([{ ...differing, additions: lacking.additions! }])[0],
+      [
+        "error",
+        "Differing: 1 of 1 entry differs, and 1 entry is missing.",
+        false,
+      ],
+    );
   });
 });

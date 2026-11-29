@@ -17,7 +17,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { parseCatalog, updateCatalog } from "./catalog.mts";
+import { addEntries, parseCatalog, updateCatalog } from "./catalog.mts";
 
 const IRI_A = "https://example.org/ns#a";
 const IRI_B = "https://example.org/ns#b";
@@ -193,6 +193,81 @@ describe("updateCatalog", () => {
     assert.throws(
       () => update({ multiple: false }, CATALOG, "https://example.org/ns#c"),
       /no entry/u,
+    );
+  });
+});
+
+describe("addEntries", () => {
+  const IRI_C = "https://example.org/ns#c";
+  const IRI_D = "https://example.org/ns#d";
+  const entryC = {
+    label: { en: "C value" },
+    description: { en: "A new entry." },
+    range: [R1, R2],
+    multiple: false,
+    source: "https://example.org/doc#c",
+  };
+  const entryD = {
+    label: { en: "D: odd" },
+    description: { en: "Another entry." },
+    source: "https://example.org/doc#d",
+  };
+  const renderedC = lines(
+    `"${IRI_C}":`,
+    "  label:",
+    "    en: C value",
+    "  description:",
+    "    en: >-",
+    "      A new entry.",
+    "  range:",
+    `    - "${R1}"`,
+    `    - "${R2}"`,
+    "  multiple: false",
+    '  source: "https://example.org/doc#c"',
+  );
+  const renderedD = lines(
+    `"${IRI_D}":`,
+    "  label:",
+    '    en: "D: odd"',
+    "  description:",
+    "    en: >-",
+    "      Another entry.",
+    '  source: "https://example.org/doc#d"',
+  );
+
+  it("adds entries after the one they follow, in the order given", () => {
+    assert.equal(
+      addEntries(CATALOG, [
+        { iri: IRI_C, entry: entryC, after: IRI_A },
+        { iri: IRI_D, entry: entryD, after: IRI_A },
+      ]),
+      CATALOG.replace(
+        `\n${entryOf(IRI_B)}`,
+        `\n${renderedC}\n${renderedD}\n${entryOf(IRI_B)}`,
+      ),
+    );
+  });
+
+  it("adds an entry at the end of the catalog", () => {
+    assert.equal(
+      addEntries(CATALOG, [{ iri: IRI_C, entry: entryC, after: undefined }]),
+      `${CATALOG}\n${renderedC}`,
+    );
+    const text = `"${IRI_A}":\n  description:\n    en: Old.`;
+    assert.equal(
+      addEntries(text, [{ iri: IRI_D, entry: entryD, after: IRI_A }]),
+      `${text}\n\n${renderedD}`,
+    );
+  });
+
+  it("rejects an entry the catalog has and one that follows no entry", () => {
+    assert.throws(
+      () => addEntries(CATALOG, [{ iri: IRI_A, entry: entryC, after: IRI_B }]),
+      /already has an entry/u,
+    );
+    assert.throws(
+      () => addEntries(CATALOG, [{ iri: IRI_C, entry: entryC, after: IRI_D }]),
+      /has no entry/u,
     );
   });
 });
