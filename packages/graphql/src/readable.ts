@@ -297,11 +297,12 @@ export function selectReadableAsOfObjects(
     ${associatedRevisions.sequence}`;
 
   // Start from instance evidence rather than probing the history of every
-  // revision in the store. The selection below also collapses repeat receipts.
+  // revision in the store. Use the earliest evidence for the winning revision
+  // so a repeat receipt does not move it to a later page position.
   const selected = sql`(
-    select distinct on (evidence.resource_id) evidence.id
+    select distinct on (evidence.resource_id) evidence.id, evidence.observed
     from (
-      select ${candidate}
+      select ${candidate}, ${associatedRevisions.created} as observed
       from ${actors} ${associatedOwner}
       join ${objects} on ${objects.actorId} = ${associatedOwner.id}
       join ${resourceRevisions} ${associatedRevisions}
@@ -312,7 +313,7 @@ export function selectReadableAsOfObjects(
 
       union all
 
-      select ${candidate}
+      select ${candidate}, ${associatedRevisions.created} as observed
       from ${actors} ${associatedOwner}
       join ${resources} ${associatedOwnerResource}
         on ${associatedOwnerResource.id} = ${associatedOwner.id}
@@ -332,7 +333,7 @@ export function selectReadableAsOfObjects(
 
       union all
 
-      select ${candidate}
+      select ${candidate}, ${associatedDeliveries.created} as observed
       from ${activityDeliveries} ${associatedDeliveries}
       join ${revisionReceipts} ${associatedReceipts}
         on ${associatedReceipts.deliveryId} = ${associatedDeliveries.id}
@@ -343,7 +344,7 @@ export function selectReadableAsOfObjects(
         and ${associatedDeliveries.direction} = 'inbound'
         and ${associatedDeliveries.created} <= ${storedCutoff}::timestamptz
     ) evidence
-    order by evidence.resource_id, evidence.sequence desc
+    order by evidence.resource_id, evidence.sequence desc, evidence.observed
   ) selected`;
 
   return viewer.db
@@ -351,6 +352,9 @@ export function selectReadableAsOfObjects(
       id: resourceRevisions.id,
       resourceId: resourceRevisions.resourceId,
       kind: resourceRevisions.kind,
+      observed: sql<Temporal.Instant>`selected.observed`
+        .mapWith(resourceRevisions.created)
+        .as("observed"),
     })
     .from(resourceRevisions)
     .innerJoin(selected, sql`selected.id = ${resourceRevisions.id}`)

@@ -78,6 +78,10 @@
       "types": "./dist/readable.d.mts",
       "default": "./dist/readable.mjs"
     },
+    "./search-objects": {
+      "types": "./dist/search-objects.d.mts",
+      "default": "./dist/search-objects.mjs"
+    },
     "./activity-delivery": {
       "types": "./dist/activity-delivery/entry.d.mts",
       "default": "./dist/activity-delivery/entry.mjs"
@@ -98,6 +102,7 @@
       "src/schema.ts",
       "src/object.ts",
       "src/readable.ts",
+      "src/search-objects.ts",
       "src/activity-delivery/entry.ts"
     ],
     "dts": {
@@ -120,6 +125,7 @@
   "dependencies": {
     "@drfed/federation": "workspace:*",
     "@drfed/models": "workspace:*",
+    "@drfed/search-query": "workspace:*",
     "@faker-js/faker": "catalog:",
     "@fedify/uri-template": "^2.3.1",
     "@fedify/fedify": "catalog:",

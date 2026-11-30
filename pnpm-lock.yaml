@@ -357,6 +357,9 @@ importers:
       '@drfed/models':
         specifier: workspace:*
         version: link:../models
+      '@drfed/search-query':
+        specifier: workspace:*
+        version: link:../search-query
       '@faker-js/faker':
         specifier: 'catalog:'
         version: 10.5.0
