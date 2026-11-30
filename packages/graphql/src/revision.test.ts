@@ -36,6 +36,7 @@ import {
   selectReadableAsOfObjects,
   unreadableRevisions,
 } from "@drfed/graphql/readable";
+import { searchObjectsAsOf } from "@drfed/graphql/search-objects";
 import { type Database, schema } from "@drfed/models";
 import { PUBLIC_IRI, ensureResource } from "@drfed/models/resource";
 import {
@@ -46,6 +47,7 @@ import {
 } from "@drfed/models/resource-revision";
 import type { Account } from "@drfed/models/schema";
 import { type Uuid, uuidV7 } from "@drfed/models/uuid";
+import { queryParser } from "@drfed/search-query";
 import { and, eq } from "drizzle-orm";
 
 import { hashSecret } from "./auth/hash.ts";
@@ -1192,6 +1194,103 @@ async function receipt(
     .insert(schema.revisionReceipts)
     .values({ deliveryId, revisionId: revision, role });
 }
+
+describe("searchObjectsAsOf", () => {
+  function searchExpression() {
+    const parsed = queryParser.run(`.<${AS}#content> ~= "needle"`);
+    if (parsed.isError) assert.fail(parsed.error);
+    return parsed.result;
+  }
+
+  it("filters selected revisions without falling back or crossing instance scope", async () => {
+    await withWriter(async ({ harness: { db }, account }) => {
+      const other = await seedWorkspace(db);
+      const iri = `${CAROL}/notes/${uuidV7()}`;
+      const first = await receive(db, iri, [], "needle");
+      const second = await receive(db, iri, [], "different");
+      const firstArrival = Temporal.Instant.from("2026-11-25T00:00:00Z");
+      const later = firstArrival.add({ seconds: 1 });
+      await receipt(
+        db,
+        first.revisionId,
+        localInstanceId,
+        "object",
+        firstArrival,
+      );
+      await receipt(db, second.revisionId, localInstanceId, "object", later);
+      const unrelated = await receive(
+        db,
+        `${iri}/elsewhere`,
+        [PUBLIC_IRI],
+        "needle",
+      );
+      await receipt(db, unrelated.revisionId, other, "object", firstArrival);
+
+      const search = (
+        asOf: Temporal.Instant,
+        instanceId: Uuid = localInstanceId,
+      ) =>
+        searchObjectsAsOf(
+          { db, account },
+          instanceId,
+          asOf,
+          searchExpression(),
+          {
+            first: 5,
+          },
+        );
+      assert.deepEqual((await search(firstArrival)).hits, [
+        { ...first, observed: firstArrival },
+      ]);
+      assert.deepEqual((await search(later)).hits, []);
+      assert.deepEqual((await search(later, other)).hits, []);
+    });
+  });
+
+  it("pages tied observations by resource ID without duplicating receipts", async () => {
+    await withWriter(async ({ harness: { db }, account }) => {
+      const observed = Temporal.Instant.from("2026-11-25T00:00:00.123456Z");
+      const later = observed.add({ seconds: 1 });
+      const objects = [
+        await receive(db, `${CAROL}/notes/first`, [], "needle"),
+        await receive(db, `${CAROL}/notes/second`, [], "needle"),
+      ] as const;
+      const [lower, higher] =
+        objects[0].resourceId < objects[1].resourceId
+          ? objects
+          : [objects[1], objects[0]];
+      await receipt(db, lower.revisionId, localInstanceId, "object", observed);
+      await receipt(db, higher.revisionId, localInstanceId, "object", observed);
+      await receipt(db, lower.revisionId, localInstanceId, "object", later);
+
+      const viewer = { db, account };
+      const expression = searchExpression();
+      const first = await searchObjectsAsOf(
+        viewer,
+        localInstanceId,
+        later,
+        expression,
+        {
+          first: 1,
+        },
+      );
+      assert.deepEqual(first.hits, [{ ...higher, observed }]);
+      assert.equal(first.hasNextPage, true);
+      const next = await searchObjectsAsOf(
+        viewer,
+        localInstanceId,
+        later,
+        expression,
+        {
+          first: 1,
+          after: first.hits[0]!,
+        },
+      );
+      assert.deepEqual(next.hits, [{ ...lower, observed }]);
+      assert.equal(next.hasNextPage, false);
+    });
+  });
+});
 
 async function asOfObjects(
   db: Database,
