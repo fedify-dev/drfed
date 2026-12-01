@@ -2033,6 +2033,68 @@ describe("LocalInstance.resource", () => {
   });
 });
 
+describe("LocalInstance.resourceByIri", () => {
+  it("uses the exact IRI and does not turn references into instance resources", async () => {
+    await withWriter(
+      async ({ harness: { db }, account, auth, query, save }) => {
+        const other = await seedWorkspace(db);
+        await db.insert(schema.instanceMembers).values({
+          accountId: account.id,
+          instanceId: other,
+          accepted: created,
+          created,
+        });
+        const iri = `${CAROL}/notes/Dürst`;
+        const received = await receive(db, iri, [ACTOR_IRI], "saved remotely");
+        await receipt(db, received.revisionId);
+        const reference = `${CAROL}/notes/reference-only`;
+        await save({ type: "Like", object: reference }, ACTIVITY);
+        // Even a registry row for the target is not association evidence.
+        await ensureResource(db, reference);
+
+        const operation = `
+        query InstanceResourceByIri($instance: ID!, $iri: IRI!) {
+          node(id: $instance) {
+            ... on LocalInstance {
+              resourceByIri(iri: $iri) {
+                id iri detail { __typename } currentRevision { document }
+              }
+            }
+          }
+        }
+      `;
+        const lookup = async (id: Uuid, address: string) => {
+          const result = await query(
+            operation,
+            {
+              instance: Buffer.from(`LocalInstance:${id}`).toString("base64"),
+              iri: address,
+            },
+            auth,
+          );
+          assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+          assert.ok(result.data?.node);
+          return result.data.node.resourceByIri;
+        };
+
+        const match = await lookup(localInstanceId, iri);
+        assert.equal(match.id, globalId("Resource", received.resourceId));
+        assert.equal(match.iri, iri);
+        assert.equal(match.detail, null);
+        assert.equal(match.currentRevision.document.content, "saved remotely");
+        for (const [id, address] of [
+          [other, iri],
+          [localInstanceId, iri.replace("ü", "%C3%BC")],
+          [localInstanceId, reference],
+          [localInstanceId, `${CAROL}/notes/unknown`],
+        ] as const) {
+          assert.equal(await lookup(id, address), null);
+        }
+      },
+    );
+  });
+});
+
 async function associatedResources(
   db: Database,
   instanceId: Uuid,
