@@ -1198,11 +1198,11 @@ async function receipt(
 
 describe("LocalInstance.searchObjects", () => {
   const operation = `
-    query Search($instance: ID!, $expression: SearchExpressionInput!, $asOf: DateTime!, $after: String, $first: Int = 5) {
+    query Search($instance: ID!, $expression: SearchExpressionInput!, $asOf: DateTime!, $after: String, $first: Int = 5, $count: Boolean! = true) {
       node(id: $instance) {
         ... on LocalInstance {
           searchObjects(expression: $expression, asOf: $asOf, first: $first, after: $after) {
-            totalCount
+            ...SearchCount @include(if: $count)
             edges {
               node {
                 revision { id document resource { id iri } }
@@ -1212,6 +1212,9 @@ describe("LocalInstance.searchObjects", () => {
           }
         }
       }
+    }
+    fragment SearchCount on ObjectSearchConnection {
+      ... on ObjectSearchConnection { totalCount countAgain: totalCount }
     }
   `;
   const asOf = "2026-11-25T00:00:00Z";
@@ -1252,6 +1255,7 @@ describe("LocalInstance.searchObjects", () => {
       const connection = result.data?.node.searchObjects;
       assert.ok(connection);
       assert.equal(connection.totalCount, 1);
+      assert.equal(connection.countAgain, 1);
       assert.deepEqual(connection.edges, [
         {
           node: {
@@ -1275,6 +1279,21 @@ describe("LocalInstance.searchObjects", () => {
       const { endCursor, hasNextPage } = connection.pageInfo;
       assert.equal(typeof endCursor, "string");
       assert.equal(hasNextPage, false);
+
+      const withoutCount = await query(
+        operation,
+        { ...variables, count: false },
+        auth,
+      );
+      assert.equal(withoutCount.errors, undefined);
+      assert.deepEqual(
+        withoutCount.data?.node.searchObjects.edges,
+        connection.edges,
+      );
+      assert.equal(
+        Object.hasOwn(withoutCount.data?.node.searchObjects, "totalCount"),
+        false,
+      );
 
       const later = {
         ...variables,
@@ -1442,10 +1461,10 @@ it("searchObjectsAsOf enforces instance access without GraphQL scopes", async ()
       other,
       observed,
       parsed.result,
-      { first: 5 },
+      { first: 5, includeTotalCount: true },
     );
     assert.deepEqual(hits, []);
-    assert.equal(await totalCount(), 0);
+    assert.equal(totalCount, 0);
   });
 });
 
