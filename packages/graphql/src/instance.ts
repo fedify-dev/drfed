@@ -20,6 +20,7 @@ import { isValidSlug } from "@drfed/models/slug";
 import { uuidV7 as uuid } from "@drfed/models/uuid";
 import { DrizzleQueryError } from "drizzle-orm";
 import { eq } from "drizzle-orm/sql/expressions";
+import { GraphQLError } from "graphql";
 
 import builder, { type DrFedObjectRef } from "./builder.ts";
 import { InstanceResourceFilter } from "./instance-resource-filter.ts";
@@ -80,6 +81,14 @@ const InstanceRef = builder.drizzleNode("instances", {
 
 export const Instance: DrFedObjectRef = InstanceRef;
 
+function localInstanceScopes(localInstance: {
+  id: typeof schema.localInstances.$inferSelect.id;
+}) {
+  return {
+    $any: { admin: true, localInstanceMember: localInstance.id },
+  } as const;
+}
+
 // Ownership and delivery receipts use Instance.id, not LocalInstance.id.
 const backingInstance = {
   with: { instance: { columns: { id: true } } },
@@ -102,14 +111,7 @@ const LocalInstanceRef = builder.drizzleNode("localInstances", {
     "deployment.  Only accepted members of the `Instance` it backs, and " +
     "site administrators, can read it, because it carries operational " +
     "details such as the expiry date and the actor quota.",
-  authScopes(localInstance) {
-    return {
-      $any: {
-        admin: true,
-        localInstanceMember: localInstance.id,
-      },
-    };
-  },
+  authScopes: localInstanceScopes,
   // Check the scopes on the type itself rather than only on each field.
   // Without this, a selection that touches no scoped field still resolves, so
   // `node(id: $id) { __typename }` would answer `"LocalInstance"` to a viewer
@@ -231,6 +233,10 @@ builder.drizzleObjectField(LocalInstanceRef, "instance", (t) =>
   }),
 );
 
+function instanceLookupForbidden(message: string): GraphQLError {
+  return new GraphQLError(message, { extensions: { code: "FORBIDDEN" } });
+}
+
 builder.queryFields((t) => ({
   localInstanceBySlug: t.drizzleField({
     type: LocalInstanceRef,
@@ -239,6 +245,8 @@ builder.queryFields((t) => ({
       "Get a `LocalInstance` by its slug.  Returns `null` if no " +
       "`LocalInstance` has the given slug.",
     authScopes: { authenticated: true },
+    unauthorizedError: (_root, _args, _ctx, _info, { message }) =>
+      instanceLookupForbidden(message),
     args: {
       slug: t.arg({
         type: "String",
@@ -248,8 +256,19 @@ builder.queryFields((t) => ({
           "that forms the first part of its host name.",
       }),
     },
-    resolve(query, _root, { slug }, ctx) {
-      return ctx.db.query.localInstances.findFirst(query({ where: { slug } }));
+    async resolve(query, _root, { slug }, ctx) {
+      const instance = await ctx.db.query.localInstances.findFirst(
+        query({ where: { slug }, columns: { id: true } }),
+      );
+      if (instance !== undefined) {
+        // Use the same type scopes, but tag denials for the browser lookup.
+        await builder.runAuthScopes(ctx, localInstanceScopes(instance), () =>
+          instanceLookupForbidden(
+            "Not authorized to read fields for LocalInstance",
+          ),
+        );
+      }
+      return instance;
     },
   }),
 }));
