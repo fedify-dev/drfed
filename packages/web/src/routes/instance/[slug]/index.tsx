@@ -34,6 +34,7 @@ import {
 import { ActorCard } from "~/components/ActorCard.tsx";
 import { CopyButton } from "~/components/CopyButton.tsx";
 import { InstanceActivityLog } from "~/components/InstanceActivityLog.tsx";
+import { InstanceObjectSearch } from "~/components/InstanceObjectSearch.tsx";
 import {
   InstanceResources,
   resourceView,
@@ -270,6 +271,10 @@ function InstanceDetail(props: { slug: string | undefined }) {
               )}
             </Show>
           </section>
+
+          <Show when={local()?.slug} keyed>
+            {(slug) => <InstanceObjectSearch slug={slug} view={activeView()} />}
+          </Show>
 
           <section class={styles.actors} aria-labelledby="actors-title">
             <header class={styles.sectionHeader}>

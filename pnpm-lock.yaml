@@ -528,6 +528,12 @@ importers:
 
   packages/web:
     dependencies:
+      '@drfed/graphql':
+        specifier: workspace:*
+        version: link:../graphql
+      '@drfed/search-query':
+        specifier: workspace:*
+        version: link:../search-query
       '@faker-js/faker':
         specifier: 'catalog:'
         version: 10.5.0
