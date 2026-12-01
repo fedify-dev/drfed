@@ -1201,7 +1201,11 @@ describe("LocalInstance.searchObjects", () => {
       node(id: $instance) {
         ... on LocalInstance {
           searchObjects(expression: $expression, asOf: $asOf, first: 5, after: $after) {
-            edges { node { resourceId revisionId } }
+            edges {
+              node {
+                revision { id document resource { id iri } }
+              }
+            }
             pageInfo { endCursor hasNextPage }
           }
         }
@@ -1217,7 +1221,7 @@ describe("LocalInstance.searchObjects", () => {
     asOf,
   };
 
-  it("returns matching resource and revision IDs to an instance member", async () => {
+  it("returns the matched historical revision and its resource to an instance member", async () => {
     await withWriter(async ({ harness: { db }, auth, query }) => {
       const match = await receive(
         db,
@@ -1248,8 +1252,20 @@ describe("LocalInstance.searchObjects", () => {
       assert.deepEqual(connection.edges, [
         {
           node: {
-            resourceId: globalId("Resource", match.resourceId),
-            revisionId: revisionId(match.revisionId),
+            revision: {
+              id: revisionId(match.revisionId),
+              document: {
+                "@context": AS,
+                id: `${CAROL}/notes/search-match`,
+                type: "Note",
+                content: "needle",
+                to: [],
+              },
+              resource: {
+                id: globalId("Resource", match.resourceId),
+                iri: `${CAROL}/notes/search-match`,
+              },
+            },
           },
         },
       ]);
@@ -1313,6 +1329,16 @@ describe("LocalInstance.searchObjects", () => {
 });
 
 describe("searchObjectsAsOf", () => {
+  function hitPositions({
+    hits,
+  }: Awaited<ReturnType<typeof searchObjectsAsOf>>) {
+    return hits.map(({ revision, resourceId, observed }) => ({
+      revisionId: revision.id,
+      resourceId,
+      observed,
+    }));
+  }
+
   function searchExpression() {
     const parsed = queryParser.run(`.<${AS}#content> ~= "needle"`);
     if (parsed.isError) assert.fail(parsed.error);
@@ -1356,7 +1382,7 @@ describe("searchObjectsAsOf", () => {
             first: 5,
           },
         );
-      assert.deepEqual((await search(firstArrival)).hits, [
+      assert.deepEqual(hitPositions(await search(firstArrival)), [
         { ...first, observed: firstArrival },
       ]);
       assert.deepEqual((await search(later)).hits, []);
@@ -1391,7 +1417,7 @@ describe("searchObjectsAsOf", () => {
           first: 1,
         },
       );
-      assert.deepEqual(first.hits, [{ ...higher, observed }]);
+      assert.deepEqual(hitPositions(first), [{ ...higher, observed }]);
       assert.equal(first.hasNextPage, true);
       const next = await searchObjectsAsOf(
         viewer,
@@ -1403,7 +1429,7 @@ describe("searchObjectsAsOf", () => {
           after: first.hits[0]!,
         },
       );
-      assert.deepEqual(next.hits, [{ ...lower, observed }]);
+      assert.deepEqual(hitPositions(next), [{ ...lower, observed }]);
       assert.equal(next.hasNextPage, false);
     });
   });
