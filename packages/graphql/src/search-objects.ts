@@ -22,7 +22,7 @@ import {
 import { compileExpression } from "@drfed/models/search-query-compiler";
 import type { Uuid } from "@drfed/models/uuid";
 import type { CheckedExpression } from "@drfed/search-query";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, count, desc, eq, sql } from "drizzle-orm";
 
 import { type Viewer, selectReadableAsOfObjects } from "./readable.ts";
 
@@ -44,7 +44,8 @@ interface SearchPage {
 /**
  * Searches the selected, readable object snapshots. This helper accepts a
  * checked expression and is not registered as a GraphQL field.
- * @returns Matching revisions and a forward-pagination lookahead flag.
+ * @returns Matching revisions, pagination lookahead, and an on-demand count
+ * of all authorized matches before pagination.
  */
 export async function searchObjectsAsOf(
   viewer: Viewer,
@@ -52,18 +53,19 @@ export async function searchObjectsAsOf(
   asOf: Temporal.Instant,
   expression: CheckedExpression,
   { first, after }: SearchPage,
-): Promise<{ hits: SearchHit[]; hasNextPage: boolean }> {
+): Promise<{
+  hits: SearchHit[];
+  hasNextPage: boolean;
+  totalCount: () => Promise<number>;
+}> {
   const selected = selectReadableAsOfObjects(viewer, instanceId, asOf);
-  const rows = await viewer.db
+  const matched = viewer.db
     .select({
+      id: selected.id,
       resourceId: selected.resourceId,
-      revision: resourceRevisions,
-      observed: sql<Temporal.Instant>`${selected.observed}`.mapWith(
-        resourceRevisions.created,
-      ),
+      observed: selected.observed,
     })
     .from(selected)
-    .innerJoin(resourceRevisions, eq(resourceRevisions.id, selected.id))
     .innerJoin(
       revisionExpansions,
       eq(revisionExpansions.revisionId, selected.id),
@@ -73,13 +75,35 @@ export async function searchObjectsAsOf(
         eq(selected.kind, "snapshot"),
         eq(revisionExpansions.outcome, "expanded"),
         compileExpression(expression, revisionExpansions.document),
-        after == null
-          ? undefined
-          : sql`(${selected.observed}, ${selected.resourceId}) <
-            (${after.observed.toString()}::timestamptz, ${after.resourceId}::uuid)`,
       ),
     )
-    .orderBy(desc(selected.observed), desc(selected.resourceId))
+    .as("matched_objects");
+  const rows = await viewer.db
+    .select({
+      resourceId: matched.resourceId,
+      revision: resourceRevisions,
+      observed: sql<Temporal.Instant>`${matched.observed}`.mapWith(
+        resourceRevisions.created,
+      ),
+    })
+    .from(matched)
+    .innerJoin(resourceRevisions, eq(resourceRevisions.id, matched.id))
+    .where(
+      after == null
+        ? undefined
+        : sql`(${matched.observed}, ${matched.resourceId}) <
+            (${after.observed.toString()}::timestamptz, ${after.resourceId}::uuid)`,
+    )
+    .orderBy(desc(matched.observed), desc(matched.resourceId))
     .limit(first + 1);
-  return { hits: rows.slice(0, first), hasNextPage: rows.length > first };
+  async function countMatches(): Promise<number> {
+    const [row] = await viewer.db.select({ total: count() }).from(matched);
+    return row?.total ?? 0;
+  }
+  let total: Promise<number> | undefined;
+  return {
+    hits: rows.slice(0, first),
+    hasNextPage: rows.length > first,
+    totalCount: () => (total ??= countMatches()),
+  };
 }

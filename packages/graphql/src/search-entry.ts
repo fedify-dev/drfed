@@ -37,11 +37,23 @@ const SearchHit = builder.objectRef<Hit>("ObjectSearchHit").implement({
   }),
 });
 
-export const ObjectSearchConnection = builder.connectionObject({
+export const ObjectSearchConnection = builder.connectionObject<
+  typeof SearchHit,
+  { totalCount: () => Promise<number> },
+  false,
+  false
+>({
   name: "ObjectSearchConnection",
   type: SearchHit,
   edgesNullable: false,
   nodeNullable: false,
+  fields: (t) => ({
+    totalCount: t.int({
+      description:
+        "The number of readable objects that match before pagination.",
+      resolve: (connection) => connection.totalCount(),
+    }),
+  }),
 });
 
 const cursorTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\d(?:\.\d{1,6})?Z$/u;
@@ -88,7 +100,7 @@ interface SearchArguments {
  * @param ctx The viewer and database.
  * @param instanceId The authorized parent instance's ID.
  * @param args The coerced GraphQL arguments.
- * @returns Matching revisions and forward pagination information.
+ * @returns Matching revisions, pagination information, and an on-demand count.
  */
 export async function resolveObjectSearch(
   ctx: UserContext,
@@ -112,7 +124,7 @@ export async function resolveObjectSearch(
     )
     .digest("base64url");
   const after = args.after == null ? undefined : parseCursor(args.after, scope);
-  const { hits, hasNextPage } = await searchObjectsAsOf(
+  const { hits, hasNextPage, totalCount } = await searchObjectsAsOf(
     ctx,
     instanceId,
     args.asOf,
@@ -127,6 +139,7 @@ export async function resolveObjectSearch(
   }));
   return {
     edges,
+    totalCount,
     pageInfo: {
       hasNextPage,
       hasPreviousPage: false,
