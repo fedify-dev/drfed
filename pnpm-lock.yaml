@@ -485,6 +485,9 @@ importers:
 
   packages/search-query:
     dependencies:
+      '@fedify/vocab-runtime':
+        specifier: 'catalog:'
+        version: 2.4.3
       arcsecond:
         specifier: ^5.0.0
         version: 5.0.0

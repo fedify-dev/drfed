@@ -23,7 +23,11 @@ import {
   compileStringOrIriEquality,
   compileSubstring,
 } from "@drfed/models/search-query-compiler";
-import { queryParser } from "@drfed/search-query";
+import {
+  AbsoluteIri,
+  createPropertyPath,
+  queryParser,
+} from "@drfed/search-query";
 import { sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 
@@ -35,9 +39,21 @@ function withTemporaryDatabase(run: (db: Database) => Promise<void>) {
 
 const content = "https://www.w3.org/ns/activitystreams#content";
 const object = "https://www.w3.org/ns/activitystreams#object";
-const actor = "https://example.test/actors/ada";
+const actor = "ap://did:key:z6Mkabc/actor";
 const hostileText = "Ada's $1 -- 慧";
-const unusualProperty = "https://example.test/properties/quoted'\"$";
+const unusualProperty = "https://EXAMPLE.test/properties/Dürst'$";
+
+function iri(spelling: string): AbsoluteIri {
+  const checked = AbsoluteIri.parse(spelling);
+  assert.ok(checked);
+  return checked;
+}
+
+function propertyPath(...spellings: [string, ...string[]]) {
+  const path = createPropertyPath(spellings.map(iri));
+  assert.ok(path);
+  return path;
+}
 
 async function assertMatches(
   query: string,
@@ -68,7 +84,12 @@ function equality(
   value: string,
 ) {
   return compileStringOrIriEquality(
-    { kind: "comparison", operator: "eq", path, value: { kind, value } },
+    {
+      kind: "comparison",
+      operator: "eq",
+      path: propertyPath(...path),
+      value: kind === "iri" ? { kind, value: iri(value) } : { kind, value },
+    },
     sql`candidate.document`,
   );
 }
@@ -235,7 +256,7 @@ it("matches case-insensitive substrings literally on the requested string path",
     const predicate = compileSubstring(
       {
         kind: "comparison",
-        path: [content],
+        path: propertyPath(content),
         operator: "contains",
         value: { kind: "string", value: "Ada%_!" },
       },

@@ -40,7 +40,7 @@ function existsAtPath(
   // Walk inline node objects only; never dereference @id or enter @value.
   // Bind the serialized array as text so postgres.js doesn't JSON-encode it again.
   return sql`exists (
-    with recursive search_path(keys) as (values (${JSON.stringify(path)}::text::jsonb)),
+    with recursive search_path(keys) as (values (${JSON.stringify(path.map((iri) => iri.value))}::text::jsonb)),
     search_nodes(depth, node) as (
       select 0, root.node from ${elements(document)} as root(node)
       union all
@@ -78,7 +78,7 @@ export function compileStringOrIriEquality(
   document: SQLWrapper,
 ): SQL {
   const { path, value } = expression;
-  const literal = sql`to_jsonb(${value.value}::text)`;
+  const literal = sql`to_jsonb(${value.kind === "iri" ? value.value.value : value.value}::text)`;
   const predicate =
     value.kind === "iri"
       ? sql`found.node -> '@id' = ${literal}`
@@ -120,7 +120,7 @@ function compileTime(
   value: TimeLiteral,
   document: SQLWrapper,
 ): SQL {
-  const nanoseconds = Temporal.Instant.from(value.value).epochNanoseconds;
+  const nanoseconds = value.value.epochNanoseconds;
   return existsAtPath(
     document,
     path,

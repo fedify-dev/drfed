@@ -23,7 +23,7 @@ import {
   str,
 } from "arcsecond";
 
-import type { IriLiteral, StringLiteral } from "./expression.ts";
+import type { StringLiteral } from "./expression.ts";
 
 /** @returns A parser that preserves the value and consumes trailing whitespace. */
 export function lexeme<T>(parser: Parser<T>): Parser<T> {
@@ -39,9 +39,9 @@ export const keyword = (word: "AND" | "OR" | "NOT" | "TIME"): Parser<string> =>
 
 // Only recognizes IRI spelling; validate the value in the grammar. Keep this
 // unwrapped so the path rule can require "." and "<...>" to be adjacent.
-export const iri: Parser<IriLiteral> = regex(
+export const iri: Parser<string> = regex(
   /^<[A-Za-z][A-Za-z0-9+.-]*:[^<>\s]*>/u,
-).map((text) => ({ kind: "iri", value: text.slice(1, -1) }));
+).map((text) => text.slice(1, -1));
 
 export const quotedString: Parser<StringLiteral> = lexeme(
   regex(

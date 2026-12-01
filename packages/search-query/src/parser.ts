@@ -30,12 +30,17 @@ import {
   updateResult,
 } from "arcsecond";
 
-import type {
-  CheckedExpression,
-  Comparison,
-  Expression,
-  PropertyPath,
-  TimeLiteral,
+import {
+  AbsoluteIri,
+  type CheckedExpression,
+  type Comparison,
+  type Expression,
+  type IriLiteral,
+  type PropertyPath,
+  type TimeLiteral,
+  checkExpression,
+  createPropertyPath,
+  maxExpressionDepth,
 } from "./expression.ts";
 import {
   iri,
@@ -46,20 +51,9 @@ import {
   quotedString,
 } from "./lexemes.ts";
 
-const maxExpressionDepth = 32;
 const maxQueryBytes = 4096;
 
-function isAbsoluteIri(value: string): boolean {
-  return (
-    /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(value) &&
-    value.isWellFormed() &&
-    // oxlint-disable-next-line no-control-regex -- IRIs cannot contain controls.
-    !/[\s\x00-\x1f\x7f-\x9f<>"{}|\\^`]|%(?![\da-f]{2})/iu.test(value) &&
-    URL.canParse(value)
-  );
-}
-
-const segment = sequenceOf([str("."), iri]).map(([, { value }]) => value);
+const segment = sequenceOf([str("."), iri]).map(([, value]) => value);
 
 /**
  * Parses a nonempty path of adjacent `.<IRI>` segments, followed by optional
@@ -69,10 +63,18 @@ export const propertyPath: Parser<PropertyPath> = lexeme(
   sequenceOf([segment, many(segment)]).chain<PropertyPath>((parts) => {
     if (parts === undefined) return fail("Expected a property path");
     const [first, rest] = parts;
-    const path: PropertyPath = [first, ...rest];
-    return path.every(isAbsoluteIri)
-      ? succeedWith(path)
-      : fail("Expected an absolute IRI in the property path");
+    const path: AbsoluteIri[] = [];
+    for (const spelling of [first, ...rest]) {
+      const value = AbsoluteIri.parse(spelling);
+      if (value === undefined) {
+        return fail("Expected an absolute IRI in the property path");
+      }
+      path.push(value);
+    }
+    const checked = createPropertyPath(path);
+    return checked === undefined
+      ? fail("Expected a property path")
+      : succeedWith(checked);
   }),
 );
 
@@ -89,7 +91,7 @@ const timeLiteral = sequenceOf([keyword("TIME"), quotedString])
     try {
       return succeedWith({
         kind: "time",
-        value: Temporal.Instant.from(value).toString(),
+        value: Temporal.Instant.from(value),
       });
     } catch {
       return fail("Invalid timestamp");
@@ -101,12 +103,14 @@ const comparisonOperator = choice([
   punctuation("~=").map(() => "contains" as const),
   orderingOperator,
 ]);
-const equalityLiteral = choice([quotedString, lexeme(iri), timeLiteral]).chain(
-  (value) =>
-    value === undefined || (value.kind === "iri" && !isAbsoluteIri(value.value))
-      ? fail("Expected an absolute IRI literal")
-      : succeedWith(value),
-);
+const iriLiteral = lexeme(iri).chain<IriLiteral>((spelling) => {
+  const value =
+    spelling === undefined ? undefined : AbsoluteIri.parse(spelling);
+  return value === undefined
+    ? fail("Expected an absolute IRI literal")
+    : succeedWith({ kind: "iri", value });
+});
+const equalityLiteral = choice([quotedString, timeLiteral, iriLiteral]);
 
 /** Parses a single comparison, enforcing its operator's literal type. */
 export const comparison: Parser<Comparison> = sequenceOf([
@@ -195,28 +199,6 @@ const completeQuery = sequenceOf([
   endOfInput,
 ]).map(([, result]) => result);
 
-// Walk only to the depth limit, freezing the parser-owned nodes as we go.
-function freezeWithinDepth(node: Expression, remaining: number): boolean {
-  if (remaining === 0) return false;
-  Object.freeze(node);
-  // A flat chain also grows AST depth because binary operators associate left.
-  // oxlint-disable-next-line default-case -- Keep the AST walk exhaustive.
-  switch (node.kind) {
-    case "comparison":
-      Object.freeze(node.path);
-      Object.freeze(node.value);
-      return true;
-    case "not":
-      return freezeWithinDepth(node.operand, remaining - 1);
-    case "and":
-    case "or":
-      return (
-        freezeWithinDepth(node.left, remaining - 1) &&
-        freezeWithinDepth(node.right, remaining - 1)
-      );
-  }
-}
-
 /** Parses a complete query with bounded input, syntax nesting, and AST depth. */
 export const queryParser: Parser<CheckedExpression> = new Parser((state) => {
   if (state.isError) return state;
@@ -238,12 +220,8 @@ export const queryParser: Parser<CheckedExpression> = new Parser((state) => {
   if (result.isError) {
     return updateError({ ...state, index: result.index }, result.error);
   }
-  if (!freezeWithinDepth(result.result, maxExpressionDepth)) {
-    return updateError(
-      { ...state, index: result.index },
-      `Search expression depth exceeds ${maxExpressionDepth}`,
-    );
-  }
-  // Only the full parser brands the tree, after all bounds and rules pass.
-  return updateResult(result, result.result as CheckedExpression);
+  const checked = checkExpression(result.result);
+  return checked.ok
+    ? updateResult(result, checked.expression)
+    : updateError({ ...state, index: result.index }, checked.error);
 });
