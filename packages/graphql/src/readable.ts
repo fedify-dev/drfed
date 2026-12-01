@@ -213,6 +213,11 @@ const inboundReceipt = (instanceId: Uuid, cutoff?: string): SQL =>
       ${cutoff == null ? sql.empty() : sql`and ${associatedDeliveries.created} <= ${cutoff}::timestamptz`}
   )`;
 
+/** @returns Whether the same local ownership rule used by association matches. */
+export function resourceOwnedByInstance(instanceId: Uuid, id: SQLWrapper): SQL {
+  return resourceAssociation(instanceId, id, false);
+}
+
 /**
  * Restricts canonical resources to those owned or preserved by the requested
  * instance. Independent of viewer access and revision selection: callers
@@ -220,6 +225,14 @@ const inboundReceipt = (instanceId: Uuid, cutoff?: string): SQL =>
  * @returns The condition on a resource ID in the outer query.
  */
 export function associatedResource(instanceId: Uuid, id: SQLWrapper): SQL {
+  return resourceAssociation(instanceId, id, true);
+}
+
+function resourceAssociation(
+  instanceId: Uuid,
+  id: SQLWrapper,
+  includeReceipts: boolean,
+): SQL {
   return sql`exists (
     select 1 from ${resources} ${associated}
     where ${associated.id} = ${id}
@@ -229,7 +242,7 @@ export function associatedResource(instanceId: Uuid, id: SQLWrapper): SQL {
         or exists (
           select 1 from ${resourceRevisions} ${associatedRevisions}
           where ${associatedRevisions.resourceId} = ${associated.id}
-            and (${localRevisionOwner(instanceId)} or ${inboundReceipt(instanceId)})
+            and (${localRevisionOwner(instanceId)}${includeReceipts ? sql` or ${inboundReceipt(instanceId)}` : sql.empty()})
         )
       )
   )`;

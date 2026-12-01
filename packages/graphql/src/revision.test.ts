@@ -1171,14 +1171,14 @@ async function receive(
   return { resourceId: resource.id, revisionId: revision.id };
 }
 
-/** Links a revision to an inbound delivery to a local instance. */
+/** @returns The inbound delivery ID after recording a receipt for the revision. */
 async function receipt(
   db: Database,
   revision: Uuid,
   instanceId: Uuid = localInstanceId,
   role: "activity" | "object" = "object",
   arrival = Temporal.Now.instant(),
-): Promise<void> {
+): Promise<Uuid> {
   const deliveryId = uuidV7();
   await db.insert(schema.activityDeliveries).values({
     id: deliveryId,
@@ -1194,6 +1194,7 @@ async function receipt(
   await db
     .insert(schema.revisionReceipts)
     .values({ deliveryId, revisionId: revision, role });
+  return deliveryId;
 }
 
 describe("LocalInstance.searchObjects", () => {
@@ -2190,6 +2191,98 @@ it("only confirms related links to resources in the requested instance", async (
     assert.deepEqual(result.data, {
       here: { resourcesByIds: [{ id: hereId }] },
       there: { resourcesByIds: [{ id: thereId }] },
+    });
+  });
+});
+
+it("reports local ownership and exact delivery evidence only in the requested instance", async () => {
+  await withWriter(async ({ harness: { db }, account, auth, query, save }) => {
+    const other = await seedWorkspace(db);
+    await db.insert(schema.instanceMembers).values({
+      accountId: account.id,
+      instanceId: other,
+      accepted: created,
+      created,
+    });
+    const [local] = await save({ type: "Note", content: "locally owned" });
+    assert.ok(local);
+    const iri = `${CAROL}/notes/instance-evidence`;
+    const first = await receive(db, iri, [], "first");
+    const second = await receive(db, iri, [], "second");
+    const hereDelivery = await receipt(db, first.revisionId);
+    const thereDelivery = await receipt(db, second.revisionId, other);
+    await receipt(
+      db,
+      second.revisionId,
+      localInstanceId,
+      "object",
+      Temporal.Now.instant().subtract({ seconds: 60 }),
+    );
+
+    const evidence = async (
+      instanceId: Uuid,
+      resourceId: Uuid,
+      deliveryId: Uuid,
+    ) => {
+      const result = await query(
+        `query ResourceEvidence($instance: ID!, $resource: ID!, $delivery: ID!) {
+          node(id: $instance) {
+            ... on LocalInstance {
+              resourceEvidence(id: $resource) {
+                ownedLocally
+                latestObservation { sequence deliveryId }
+              }
+              activityDelivery(id: $delivery) { uuid direction }
+            }
+          }
+        }`,
+        {
+          instance: Buffer.from(`LocalInstance:${instanceId}`).toString(
+            "base64",
+          ),
+          resource: globalId("Resource", resourceId),
+          delivery: Buffer.from(`ActivityDelivery:${deliveryId}`).toString(
+            "base64",
+          ),
+        },
+        auth,
+      );
+      assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+      assert.ok(result.data?.node);
+      return result.data.node;
+    };
+    const deliveryNodeId = (id: Uuid) =>
+      Buffer.from(`ActivityDelivery:${id}`).toString("base64");
+    assert.deepEqual(await evidence(localInstanceId, local.id, hereDelivery), {
+      resourceEvidence: { ownedLocally: true, latestObservation: null },
+      activityDelivery: { uuid: hereDelivery, direction: "inbound" },
+    });
+    assert.equal(
+      (await evidence(other, local.id, hereDelivery)).resourceEvidence,
+      null,
+    );
+    assert.deepEqual(
+      await evidence(localInstanceId, first.resourceId, thereDelivery),
+      {
+        resourceEvidence: {
+          ownedLocally: false,
+          latestObservation: {
+            sequence: 1,
+            deliveryId: deliveryNodeId(hereDelivery),
+          },
+        },
+        activityDelivery: null,
+      },
+    );
+    assert.deepEqual(await evidence(other, first.resourceId, thereDelivery), {
+      resourceEvidence: {
+        ownedLocally: false,
+        latestObservation: {
+          sequence: 2,
+          deliveryId: deliveryNodeId(thereDelivery),
+        },
+      },
+      activityDelivery: { uuid: thereDelivery, direction: "inbound" },
     });
   });
 });
