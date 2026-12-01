@@ -26,5 +26,6 @@ export {
   type TimeLiteral,
   checkExpression,
   createPropertyPath,
+  parseSearchInstant,
 } from "./expression.ts";
 export { comparison, propertyPath, queryParser } from "./parser.ts";

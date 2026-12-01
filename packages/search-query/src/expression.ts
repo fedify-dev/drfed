@@ -73,6 +73,39 @@ export type TimeLiteral = {
 };
 export type Literal = StringLiteral | IriLiteral | TimeLiteral;
 
+// Temporal accepts leap seconds by clamping them to :59. Search rejects them.
+const searchTimestamp =
+  /^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/u;
+
+/**
+ * Reads a search timestamp without rounding or accepting leap seconds.
+ * @param text The timestamp with an explicit UTC offset.
+ * @param allowExtendedYear Whether to accept signed six-digit years. A
+ * four-digit year with an offset may serialize to an extended UTC year.
+ * @returns The instant or a diagnostic.
+ */
+export function parseSearchInstant(
+  text: string,
+  allowExtendedYear = false,
+):
+  | { readonly ok: true; readonly instant: Temporal.Instant }
+  | { readonly ok: false; readonly error: string } {
+  if (
+    !searchTimestamp.test(text) ||
+    (!allowExtendedYear && (text.startsWith("+") || text.startsWith("-")))
+  ) {
+    return {
+      ok: false,
+      error: "Expected a timestamp with an explicit UTC offset",
+    };
+  }
+  try {
+    return { ok: true, instant: Temporal.Instant.from(text) };
+  } catch {
+    return { ok: false, error: "Invalid timestamp" };
+  }
+}
+
 export type Comparison = {
   readonly kind: "comparison";
   readonly path: PropertyPath;

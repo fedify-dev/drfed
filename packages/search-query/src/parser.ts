@@ -41,6 +41,7 @@ import {
   checkExpression,
   createPropertyPath,
   maxExpressionDepth,
+  parseSearchInstant,
 } from "./expression.ts";
 import {
   iri,
@@ -78,24 +79,16 @@ export const propertyPath: Parser<PropertyPath> = lexeme(
   }),
 );
 
-// Reject leap-second spellings rather than letting Temporal clamp them to :59.
-const timestamp =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/u;
-
 const timeLiteral = sequenceOf([keyword("TIME"), quotedString])
   .map(([, { value }]) => value)
   .chain<TimeLiteral>((value) => {
-    if (value === undefined || !timestamp.test(value)) {
+    if (value === undefined) {
       return fail("Expected a timestamp with an explicit UTC offset");
     }
-    try {
-      return succeedWith({
-        kind: "time",
-        value: Temporal.Instant.from(value),
-      });
-    } catch {
-      return fail("Invalid timestamp");
-    }
+    const parsed = parseSearchInstant(value);
+    return parsed.ok
+      ? succeedWith({ kind: "time", value: parsed.instant })
+      : fail(parsed.error);
   });
 
 const comparisonOperator = choice([
