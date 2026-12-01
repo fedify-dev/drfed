@@ -20,6 +20,7 @@ import { type Uuid, validateUuid } from "@drfed/models/uuid";
 import { PothosValidationError } from "@pothos/core";
 
 import builder, { type UserContext } from "./builder.ts";
+import { ResourceRevision } from "./revision.ts";
 import { fromGraphQLInput } from "./search-expression-transport.ts";
 import { toGraphQLInput } from "./search-expression-wire.ts";
 import { searchObjectsAsOf } from "./search-objects.ts";
@@ -28,11 +29,10 @@ type Hit = Awaited<ReturnType<typeof searchObjectsAsOf>>["hits"][number];
 
 const SearchHit = builder.objectRef<Hit>("ObjectSearchHit").implement({
   fields: (t) => ({
-    resourceId: t.globalID({
-      resolve: (hit) => ({ type: "Resource", id: hit.resourceId }),
-    }),
-    revisionId: t.globalID({
-      resolve: (hit) => ({ type: "ResourceRevision", id: hit.revisionId }),
+    revision: t.field({
+      type: ResourceRevision,
+      description: "The exact historical revision that matched the search.",
+      resolve: (hit) => hit.revision,
     }),
   }),
 });
@@ -88,7 +88,7 @@ interface SearchArguments {
  * @param ctx The viewer and database.
  * @param instanceId The authorized parent instance's ID.
  * @param args The coerced GraphQL arguments.
- * @returns Matching IDs and forward pagination information.
+ * @returns Matching revisions and forward pagination information.
  */
 export async function resolveObjectSearch(
   ctx: UserContext,

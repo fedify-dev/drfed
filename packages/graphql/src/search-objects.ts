@@ -14,7 +14,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-import { resourceRevisions, revisionExpansions } from "@drfed/models/schema";
+import {
+  type ResourceRevision,
+  resourceRevisions,
+  revisionExpansions,
+} from "@drfed/models/schema";
 import { compileExpression } from "@drfed/models/search-query-compiler";
 import type { Uuid } from "@drfed/models/uuid";
 import type { CheckedExpression } from "@drfed/search-query";
@@ -28,7 +32,7 @@ interface SearchPosition {
 }
 
 interface SearchHit extends SearchPosition {
-  readonly revisionId: Uuid;
+  readonly revision: ResourceRevision;
 }
 
 interface SearchPage {
@@ -40,7 +44,7 @@ interface SearchPage {
 /**
  * Searches the selected, readable object snapshots. This helper accepts a
  * checked expression and is not registered as a GraphQL field.
- * @returns Matching revision IDs and a forward-pagination lookahead flag.
+ * @returns Matching revisions and a forward-pagination lookahead flag.
  */
 export async function searchObjectsAsOf(
   viewer: Viewer,
@@ -53,12 +57,13 @@ export async function searchObjectsAsOf(
   const rows = await viewer.db
     .select({
       resourceId: selected.resourceId,
-      revisionId: selected.id,
+      revision: resourceRevisions,
       observed: sql<Temporal.Instant>`${selected.observed}`.mapWith(
         resourceRevisions.created,
       ),
     })
     .from(selected)
+    .innerJoin(resourceRevisions, eq(resourceRevisions.id, selected.id))
     .innerJoin(
       revisionExpansions,
       eq(revisionExpansions.revisionId, selected.id),
