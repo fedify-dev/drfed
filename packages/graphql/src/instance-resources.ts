@@ -14,6 +14,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import { createHash } from "node:crypto";
+
 import { type Resource as ResourceRow, resources } from "@drfed/models/schema";
 import { type Uuid, validateUuid } from "@drfed/models/uuid";
 import { PothosValidationError } from "@pothos/core";
@@ -22,6 +24,11 @@ import type { GraphQLResolveInfo } from "graphql";
 
 import builder, { type UserContext } from "./builder.ts";
 import { selectsTotalCount } from "./connection-count.ts";
+import {
+  type ResourceFilter,
+  resourceFilterKey,
+  resourceFilterPredicate,
+} from "./instance-resource-filter.ts";
 import { associatedResource, readableResourceNode } from "./readable.ts";
 import { Resource } from "./resource.ts";
 
@@ -75,7 +82,12 @@ export async function resolveInstanceResource(
 const cursorTime =
   /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\d(?:\.\d{1,6})?Z$/u;
 
-function parseCursor(cursor: string, instanceId: Uuid, kind: BrowseKind) {
+function parseCursor(
+  cursor: string,
+  instanceId: Uuid,
+  kind: BrowseKind,
+  filterKey: string,
+) {
   const invalid = new PothosValidationError(
     "Invalid instance resource cursor.",
   );
@@ -88,11 +100,12 @@ function parseCursor(cursor: string, instanceId: Uuid, kind: BrowseKind) {
   } catch {
     throw invalid;
   }
-  if (!Array.isArray(value) || value.length !== 4) throw invalid;
-  const [instance, resourceKind, created, id] = value;
+  if (!Array.isArray(value) || value.length !== 5) throw invalid;
+  const [instance, resourceKind, filter, created, id] = value;
   if (
     instance !== instanceId ||
     resourceKind !== kind ||
+    filter !== filterKey ||
     typeof created !== "string" ||
     !cursorTime.test(created) ||
     !validateUuid(id)
@@ -109,6 +122,7 @@ function parseCursor(cursor: string, instanceId: Uuid, kind: BrowseKind) {
 interface BrowseArguments {
   first?: number | null | undefined;
   after?: string | null | undefined;
+  filter?: ResourceFilter | null | undefined;
 }
 
 /**
@@ -133,8 +147,13 @@ export async function resolveInstanceResources(
       "Instance resource first must be between 0 and 100.",
     );
   }
+  const filterKey = createHash("sha256")
+    .update(resourceFilterKey(args.filter))
+    .digest("base64url");
   const after =
-    args.after == null ? undefined : parseCursor(args.after, instanceId, kind);
+    args.after == null
+      ? undefined
+      : parseCursor(args.after, instanceId, kind, filterKey);
   // The registry has one row per resource. Association uses EXISTS, so each
   // matching resource contributes exactly once regardless of its receipts.
   const matched = ctx.db.$with("matched_instance_resources").as(
@@ -142,7 +161,11 @@ export async function resolveInstanceResources(
       .select()
       .from(resources)
       .where(
-        and(eq(resources.kind, kind), instanceResourceScope(ctx, instanceId)),
+        and(
+          eq(resources.kind, kind),
+          instanceResourceScope(ctx, instanceId),
+          resourceFilterPredicate(ctx, instanceId, kind, args.filter),
+        ),
       ),
   );
   const page = ctx.db
@@ -195,7 +218,13 @@ export async function resolveInstanceResources(
   const edges = rows.slice(0, first).map((node) => ({
     node,
     cursor: Buffer.from(
-      JSON.stringify([instanceId, kind, node.created.toString(), node.id]),
+      JSON.stringify([
+        instanceId,
+        kind,
+        filterKey,
+        node.created.toString(),
+        node.id,
+      ]),
     ).toString("base64url"),
   }));
   return {

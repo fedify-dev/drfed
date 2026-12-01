@@ -22,6 +22,7 @@ import { DrizzleQueryError } from "drizzle-orm";
 import { eq } from "drizzle-orm/sql/expressions";
 
 import builder, { type DrFedObjectRef } from "./builder.ts";
+import { InstanceResourceFilter } from "./instance-resource-filter.ts";
 import {
   InstanceResourceConnection,
   resolveInstanceResource,
@@ -142,7 +143,11 @@ const LocalInstanceRef = builder.drizzleNode("localInstances", {
           type: InstanceResourceConnection,
           description: `Readable ${field} associated with this instance, newest DrFed registration first. This is not publication or observation order.`,
           select: { columns: { id: true } },
-          args: { first: t.arg.int(), after: t.arg.string() },
+          args: {
+            first: t.arg.int(),
+            after: t.arg.string(),
+            filter: t.arg({ type: InstanceResourceFilter }),
+          },
           resolve: (instance, args, ctx, info) =>
             resolveInstanceResources(ctx, instance.id, kind, args, info),
         }),

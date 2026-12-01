@@ -1635,10 +1635,10 @@ describe("LocalInstance resource connections", () => {
   const instanceNodeId = (id: Uuid) =>
     Buffer.from(`LocalInstance:${id}`).toString("base64");
   const browseObjects = `
-    query BrowseObjects($instance: ID!, $first: Int!, $after: String) {
+    query BrowseObjects($instance: ID!, $first: Int!, $after: String, $filter: InstanceResourceFilter) {
       node(id: $instance) {
         ... on LocalInstance {
-          objects(first: $first, after: $after) {
+          objects(first: $first, after: $after, filter: $filter) {
             totalCount
             edges { node { id } }
             pageInfo { endCursor hasNextPage }
@@ -1666,9 +1666,13 @@ describe("LocalInstance resource connections", () => {
         `query BrowseInstance($instance: ID!) {
           node(id: $instance) {
             ... on LocalInstance {
-              activities(first: 10) { totalCount edges { node { id kind } } }
+              activities(first: 10, filter: { typeIri: "${AS}#Like", actorIri: "${ACTOR_IRI}", origin: LOCAL }) {
+                totalCount edges { node { id kind } }
+              }
               objects(first: 10) { totalCount edges { node { id kind } } }
-              collections(first: 10) { edges { node { iri kind } } }
+              collections(first: 10, filter: { typeIri: "${AS}#OrderedCollection", actorIri: "${ACTOR_IRI}", origin: LOCAL }) {
+                edges { node { iri kind } }
+              }
             }
           }
         }`,
@@ -1806,6 +1810,138 @@ describe("LocalInstance resource connections", () => {
         edges: [],
         pageInfo: { endCursor: null, hasNextPage: false },
       });
+    });
+  });
+});
+
+describe("LocalInstance resource filters", () => {
+  it("filters by readable metadata, origin, and three distinct clocks", async () => {
+    await withWriter(async ({ harness: { db }, auth, query, save }) => {
+      const [local] = await save({ type: "Article", content: "local draft" });
+      assert.ok(local);
+      const iri = `${CAROL}/notes/filtered`;
+      const remote = await ensureResource(db, iri);
+      const revision = await appendResourceRevision(db, {
+        resourceId: remote.id,
+        resourceKind: "object",
+        expectedRevisionId: null,
+        kind: "snapshot",
+        capture: "received",
+        document: {
+          "@context": AS,
+          id: iri,
+          type: "Note",
+          attributedTo: CAROL,
+          published: ["2026-01-01T00:00:00Z", "2026-03-01T00:00:00Z"],
+        },
+      });
+      await db
+        .update(schema.resources)
+        .set({ created: Temporal.Instant.from("2026-02-01T00:00:00Z") })
+        .where(eq(schema.resources.id, remote.id));
+      await receipt(
+        db,
+        revision.id,
+        localInstanceId,
+        "object",
+        Temporal.Instant.from("2026-03-01T00:00:00Z"),
+      );
+      const operation = `query Filter($instance: ID!, $filter: InstanceResourceFilter!, $after: String) {
+        node(id: $instance) { ... on LocalInstance {
+          objects(first: 1, filter: $filter, after: $after) {
+            totalCount edges { node { id } } pageInfo { endCursor }
+          }
+        } }
+      }`;
+      const instance = Buffer.from(`LocalInstance:${localInstanceId}`).toString(
+        "base64",
+      );
+      const load = async (filter: Record<string, unknown>, after?: string) => {
+        const result = await query(
+          operation,
+          { instance, filter, after },
+          auth,
+        );
+        assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+        return result.data?.node.objects;
+      };
+      const january = {
+        from: "2026-01-01T00:00:00Z",
+        before: "2026-02-01T00:00:00Z",
+      };
+      const filter = {
+        typeIri: `${AS}#Note`,
+        actorIri: CAROL,
+        origin: "REMOTE",
+        published: january,
+        registered: { from: "2026-02-01T00:00:00Z" },
+        observed: { from: "2026-03-01T00:00:00Z" },
+      };
+      const page = await load(filter);
+      assert.equal(page.totalCount, 1);
+      assert.deepEqual(page.edges, [
+        { node: { id: globalId("Resource", remote.id) } },
+      ]);
+      assert.equal(
+        (
+          await load({
+            published: {
+              from: "2026-02-01T00:00:00Z",
+              before: "2026-03-01T00:00:00Z",
+            },
+          })
+        ).totalCount,
+        0,
+      );
+      assert.equal(
+        (await load({ ...filter, registered: january })).totalCount,
+        0,
+      );
+      assert.equal(
+        (await load({ ...filter, observed: january })).totalCount,
+        0,
+      );
+      assert.equal(
+        (await load({ ...filter, actorIri: ACTOR_IRI })).totalCount,
+        0,
+      );
+      assert.equal(
+        (await load({ ...filter, typeIri: `${AS}#Article` })).totalCount,
+        0,
+      );
+      assert.deepEqual(
+        (
+          await load({
+            origin: "LOCAL",
+            actorIri: ACTOR_IRI,
+            typeIri: `${AS}#Article`,
+          })
+        ).edges,
+        [{ node: { id: globalId("Resource", local.id) } }],
+      );
+      const next = await load(filter, page.pageInfo.endCursor);
+      assert.equal(next.totalCount, 1);
+      assert.deepEqual(next.edges, []);
+      const changed = await query(
+        operation,
+        {
+          instance,
+          filter: { ...filter, origin: "LOCAL" },
+          after: page.pageInfo.endCursor,
+        },
+        auth,
+      );
+      assert.match(
+        JSON.stringify(changed.errors),
+        /Invalid instance resource cursor/u,
+      );
+
+      // The latest revision is not readable here, but the resource still is.
+      const other = await seedWorkspace(db);
+      const hidden = await receive(db, iri, [], "private elsewhere");
+      await receipt(db, hidden.revisionId, other);
+      assert.equal((await load({ typeIri: `${AS}#Note` })).totalCount, 0);
+      assert.equal((await load({ origin: "REMOTE" })).totalCount, 1);
     });
   });
 });
