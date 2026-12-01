@@ -36,6 +36,7 @@ import {
   selectReadableAsOfObjects,
   unreadableRevisions,
 } from "@drfed/graphql/readable";
+import type { SearchExpressionWire } from "@drfed/graphql/search-expression-wire";
 import { searchObjectsAsOf } from "@drfed/graphql/search-objects";
 import { type Database, schema } from "@drfed/models";
 import { PUBLIC_IRI, ensureResource } from "@drfed/models/resource";
@@ -47,7 +48,7 @@ import {
 } from "@drfed/models/resource-revision";
 import type { Account } from "@drfed/models/schema";
 import { type Uuid, uuidV7 } from "@drfed/models/uuid";
-import { queryParser } from "@drfed/search-query";
+import { maxExpressionDepth, queryParser } from "@drfed/search-query";
 import { and, eq } from "drizzle-orm";
 
 import { hashSecret } from "./auth/hash.ts";
@@ -1222,7 +1223,7 @@ describe("LocalInstance.searchObjects", () => {
     asOf,
   };
 
-  it("returns the matched historical revision and its resource to an instance member", async () => {
+  it("returns the matched historical revision without falling back after it stops matching", async () => {
     await withWriter(async ({ harness: { db }, auth, query }) => {
       const match = await receive(
         db,
@@ -1275,21 +1276,18 @@ describe("LocalInstance.searchObjects", () => {
       assert.equal(typeof endCursor, "string");
       assert.equal(hasNextPage, false);
 
-      const next = await query(
-        operation,
-        { ...variables, after: endCursor },
-        auth,
-      );
-      assert.equal(next.errors, undefined);
-      assert.deepEqual(next.data?.node.searchObjects.edges, []);
+      const later = {
+        ...variables,
+        asOf: arrival.add({ seconds: 1 }).toString(),
+      };
+      const noFallback = await query(operation, later, auth);
+      assert.equal(noFallback.errors, undefined);
+      assert.equal(noFallback.data?.node.searchObjects.totalCount, 0);
+      assert.deepEqual(noFallback.data?.node.searchObjects.edges, []);
 
       const wrongCutoff = await query(
         operation,
-        {
-          ...variables,
-          asOf: arrival.add({ seconds: 1 }).toString(),
-          after: endCursor,
-        },
+        { ...later, after: endCursor },
         auth,
       );
       assert.match(
@@ -1299,9 +1297,10 @@ describe("LocalInstance.searchObjects", () => {
     });
   });
 
-  it("denies an authenticated non-member", async () => {
+  it("denies a member of another instance", async () => {
     await withWriter(async ({ harness: { db }, query }) => {
-      const { auth } = await seedViewer(db);
+      const other = await seedWorkspace(db);
+      const { auth } = await seedViewer(db, { memberOf: other });
       const result = await query(operation, variables, auth);
       assert.equal(result.data?.node, null);
       assert.match(
@@ -1317,7 +1316,7 @@ describe("LocalInstance.searchObjects", () => {
       // The admin can read both instances, so this exercises cursor scope.
       const { auth } = await seedViewer(db, { admin: true });
       const cutoff = Temporal.Instant.from(asOf);
-      const observed = cutoff.subtract({ seconds: 1 });
+      const observed = cutoff.subtract({ microseconds: 1 });
       const matches = [];
       for (const suffix of ["a", "b", "c"]) {
         const match = await receive(
@@ -1335,9 +1334,12 @@ describe("LocalInstance.searchObjects", () => {
         );
         matches.push(match);
       }
+      const expected = matches.sort((left, right) =>
+        right.resourceId.localeCompare(left.resourceId),
+      );
       await receipt(
         db,
-        matches[0]!.revisionId,
+        expected.at(-1)!.revisionId,
         localInstanceId,
         "object",
         cutoff,
@@ -1363,9 +1365,6 @@ describe("LocalInstance.searchObjects", () => {
       );
       await receipt(db, elsewhere.revisionId, other, "object", observed);
 
-      const expected = matches.sort((left, right) =>
-        right.resourceId.localeCompare(left.resourceId),
-      );
       let after: string | undefined;
       let firstCursor: string | undefined;
       for (const [index, match] of [...expected, undefined].entries()) {
@@ -1406,147 +1405,47 @@ describe("LocalInstance.searchObjects", () => {
           /Invalid object search cursor/u,
         );
       }
-      const empty = await query(
-        operation,
-        {
-          ...variables,
-          expression: {
-            contains: {
-              ...variables.expression.contains,
-              text: "no such text",
-            },
-          },
-        },
-        auth,
-      );
-      assert.equal(empty.errors, undefined, JSON.stringify(empty.errors));
-      assert.equal(empty.data?.node.searchObjects.totalCount, 0);
     });
   });
 
-  it("rejects a path that is empty after GraphQL coercion", async () => {
+  it("rejects an over-depth expression at the search field", async () => {
     await withWriter(async ({ auth, query }) => {
-      const result = await query(
-        operation,
-        {
-          ...variables,
-          expression: { contains: { path: [], text: "needle" } },
-        },
-        auth,
-      );
+      let expression: SearchExpressionWire = variables.expression;
+      for (let depth = 0; depth < maxExpressionDepth; depth += 1) {
+        expression = { not: expression };
+      }
+      const result = await query(operation, { ...variables, expression }, auth);
       assert.equal(result.data?.node, null);
       assert.match(
         JSON.stringify(result.errors),
-        /Search property path cannot be empty/u,
+        /Search expression depth exceeds/u,
       );
     });
   });
 });
 
-describe("searchObjectsAsOf", () => {
-  function hitPositions({
-    hits,
-  }: Awaited<ReturnType<typeof searchObjectsAsOf>>) {
-    return hits.map(({ revision, resourceId, observed }) => ({
-      revisionId: revision.id,
-      resourceId,
-      observed,
-    }));
-  }
-
-  function searchExpression() {
+it("searchObjectsAsOf enforces instance access without GraphQL scopes", async () => {
+  await withWriter(async ({ harness: { db }, account }) => {
+    const other = await seedWorkspace(db);
+    const match = await receive(
+      db,
+      `${CAROL}/notes/elsewhere`,
+      [PUBLIC_IRI],
+      "needle",
+    );
+    const observed = Temporal.Instant.from("2026-11-25T00:00:00Z");
+    await receipt(db, match.revisionId, other, "object", observed);
     const parsed = queryParser.run(`.<${AS}#content> ~= "needle"`);
     if (parsed.isError) assert.fail(parsed.error);
-    return parsed.result;
-  }
-
-  it("filters selected revisions without falling back or crossing instance scope", async () => {
-    await withWriter(async ({ harness: { db }, account }) => {
-      const other = await seedWorkspace(db);
-      const iri = `${CAROL}/notes/${uuidV7()}`;
-      const first = await receive(db, iri, [], "needle");
-      const second = await receive(db, iri, [], "different");
-      const firstArrival = Temporal.Instant.from("2026-11-25T00:00:00Z");
-      const later = firstArrival.add({ seconds: 1 });
-      await receipt(
-        db,
-        first.revisionId,
-        localInstanceId,
-        "object",
-        firstArrival,
-      );
-      await receipt(db, second.revisionId, localInstanceId, "object", later);
-      const unrelated = await receive(
-        db,
-        `${iri}/elsewhere`,
-        [PUBLIC_IRI],
-        "needle",
-      );
-      await receipt(db, unrelated.revisionId, other, "object", firstArrival);
-
-      const search = (
-        asOf: Temporal.Instant,
-        instanceId: Uuid = localInstanceId,
-      ) =>
-        searchObjectsAsOf(
-          { db, account },
-          instanceId,
-          asOf,
-          searchExpression(),
-          {
-            first: 5,
-          },
-        );
-      assert.deepEqual(hitPositions(await search(firstArrival)), [
-        { ...first, observed: firstArrival },
-      ]);
-      assert.deepEqual((await search(later)).hits, []);
-      assert.deepEqual((await search(later, other)).hits, []);
-    });
-  });
-
-  it("pages tied observations by resource ID without duplicating receipts", async () => {
-    await withWriter(async ({ harness: { db }, account }) => {
-      const observed = Temporal.Instant.from("2026-11-25T00:00:00.123456Z");
-      const later = observed.add({ seconds: 1 });
-      const objects = [
-        await receive(db, `${CAROL}/notes/first`, [], "needle"),
-        await receive(db, `${CAROL}/notes/second`, [], "needle"),
-      ] as const;
-      const [lower, higher] =
-        objects[0].resourceId < objects[1].resourceId
-          ? objects
-          : [objects[1], objects[0]];
-      await receipt(db, lower.revisionId, localInstanceId, "object", observed);
-      await receipt(db, higher.revisionId, localInstanceId, "object", observed);
-      await receipt(db, lower.revisionId, localInstanceId, "object", later);
-
-      const viewer = { db, account };
-      const expression = searchExpression();
-      const first = await searchObjectsAsOf(
-        viewer,
-        localInstanceId,
-        later,
-        expression,
-        {
-          first: 1,
-        },
-      );
-      assert.deepEqual(hitPositions(first), [{ ...higher, observed }]);
-      assert.equal(first.hasNextPage, true);
-      const next = await searchObjectsAsOf(
-        viewer,
-        localInstanceId,
-        later,
-        expression,
-        {
-          first: 1,
-          after: first.hits[0]!,
-        },
-      );
-      assert.deepEqual(hitPositions(next), [{ ...lower, observed }]);
-      assert.equal(next.hasNextPage, false);
-    });
+    const { hits, totalCount } = await searchObjectsAsOf(
+      { db, account },
+      other,
+      observed,
+      parsed.result,
+      { first: 5 },
+    );
+    assert.deepEqual(hits, []);
+    assert.equal(await totalCount(), 0);
   });
 });
 

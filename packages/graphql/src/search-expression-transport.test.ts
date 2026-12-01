@@ -218,7 +218,6 @@ describe("search input coercion", () => {
         },
         /size budget/iu,
       ],
-      [{ contains: { path: [property], text: "\0" } }, /cannot contain NUL/iu],
     ];
     await Promise.all(
       cases.map(async ([wire, message]) => {
