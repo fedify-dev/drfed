@@ -33,7 +33,10 @@ import {
 
 import { ActorCard } from "~/components/ActorCard.tsx";
 import { CopyButton } from "~/components/CopyButton.tsx";
-import { InstanceActivityLog } from "~/components/InstanceActivityLog.tsx";
+import {
+  InstanceActivityLog,
+  LinkedInstanceDelivery,
+} from "~/components/InstanceActivityLog.tsx";
 import { InstanceObjectSearch } from "~/components/InstanceObjectSearch.tsx";
 import {
   InstanceResources,
@@ -200,6 +203,17 @@ function InstanceDetail(props: { slug: string | undefined }) {
           <header class={styles.header}>
             <h1>{instance().host}</h1>
           </header>
+
+          <Show
+            when={typeof search.delivery === "string" && search.delivery}
+            keyed
+          >
+            {(id) => (
+              <Show when={local()?.slug} keyed>
+                {(slug) => <LinkedInstanceDelivery slug={slug} id={id} />}
+              </Show>
+            )}
+          </Show>
 
           <section class={styles.toolbar}>
             <A

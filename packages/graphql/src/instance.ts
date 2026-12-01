@@ -17,17 +17,20 @@
 import { instanceHost } from "@drfed/federation/origin";
 import { schema } from "@drfed/models";
 import { isValidSlug } from "@drfed/models/slug";
-import { uuidV7 as uuid } from "@drfed/models/uuid";
+import { uuidV7 as uuid, validateUuid } from "@drfed/models/uuid";
 import { DrizzleQueryError } from "drizzle-orm";
 import { eq } from "drizzle-orm/sql/expressions";
 import { GraphQLError } from "graphql";
 
+import { ActivityDelivery } from "./activity-delivery/entry.ts";
 import builder, { type DrFedObjectRef } from "./builder.ts";
 import { InstanceResourceFilter } from "./instance-resource-filter.ts";
 import {
   InstanceResourceConnection,
+  InstanceResourceEvidence,
   resolveInstanceResource,
   resolveInstanceResourceByIri,
+  resolveInstanceResourceEvidence,
   resolveInstanceResources,
   resolveInstanceResourcesByIds,
 } from "./instance-resources.ts";
@@ -162,6 +165,35 @@ const LocalInstanceRef = builder.drizzleNode("localInstances", {
         local.instance == null
           ? null
           : resolveInstanceResourceByIri(ctx, local.instance.id, iri),
+    }),
+    resourceEvidence: t.field({
+      type: InstanceResourceEvidence,
+      nullable: true,
+      description:
+        "Local ownership and the latest readable inbound observation for an associated resource.",
+      select: backingInstance,
+      args: { id: t.arg.globalID({ for: Resource, required: true }) },
+      resolve: (local, { id }, ctx) =>
+        local.instance == null
+          ? null
+          : resolveInstanceResourceEvidence(ctx, local.instance.id, id.id),
+    }),
+    activityDelivery: t.field({
+      type: ActivityDelivery,
+      nullable: true,
+      description:
+        "A delivery recorded by this instance, or null if it is absent or outside this instance.",
+      select: backingInstance,
+      args: { id: t.arg.globalID({ for: ActivityDelivery, required: true }) },
+      async resolve(local, { id }, ctx) {
+        if (local.instance == null || !validateUuid(id.id)) return null;
+        return (
+          (await ctx.db.query.activityDeliveries.findFirst({
+            where: { id: id.id, instanceId: local.instance.id },
+            with: { instance: { columns: { localId: true } } },
+          })) ?? null
+        );
+      },
     }),
     resourcesByIds: t.field({
       type: [Resource],

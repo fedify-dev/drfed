@@ -49,6 +49,13 @@ const resourceQuery = graphql`
   ) @throwOnFieldError {
     ...InstanceResourceHistory_query @arguments(slug: $slug, id: $id)
     localInstanceBySlug(slug: $slug) {
+      resourceEvidence(id: $id) {
+        ownedLocally
+        latestObservation {
+          deliveryId
+          sequence
+        }
+      }
       resource(id: $id) {
         id
         iri
@@ -129,6 +136,7 @@ function ScopedHistory(props: {
   );
   const href = (revision?: number) =>
     instanceResourceHref(props.slug, props.id, props.view, revision);
+  const evidence = () => data()?.localInstanceBySlug?.resourceEvidence;
 
   return (
     <Show
@@ -148,6 +156,37 @@ function ScopedHistory(props: {
               <h1>{resource().iri}</h1>
               <CopyButton value={resource().iri} label="resource IRI" />
             </header>
+            <Show when={evidence()}>
+              {(association) => (
+                <div>
+                  <Show when={association().ownedLocally}>
+                    <p>Owned by a local actor on this instance.</p>
+                  </Show>
+                  <Show when={association().latestObservation}>
+                    {(observation) => (
+                      <p>
+                        Received by this instance.{" "}
+                        <A
+                          href={`/instance/${encodeURIComponent(props.slug)}?${new URLSearchParams(
+                            {
+                              view: props.view,
+                              delivery: observation().deliveryId,
+                            },
+                          )}#delivery-observation`}
+                        >
+                          View the latest inbound delivery
+                        </A>
+                        {" · "}
+                        <A href={href(observation().sequence)}>
+                          Revision {observation().sequence} preserved by that
+                          delivery
+                        </A>
+                      </p>
+                    )}
+                  </Show>
+                </div>
+              )}
+            </Show>
             <div class={styles.railLayout}>
               <section class={styles.panel}>
                 <h2>History</h2>

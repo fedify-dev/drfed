@@ -16,7 +16,13 @@
 
 import { createHash } from "node:crypto";
 
-import { type Resource as ResourceRow, resources } from "@drfed/models/schema";
+import {
+  type Resource as ResourceRow,
+  activityDeliveries,
+  resourceRevisions,
+  resources,
+  revisionReceipts,
+} from "@drfed/models/schema";
 import { type Uuid, validateUuid } from "@drfed/models/uuid";
 import type { AbsoluteIri } from "@drfed/search-query";
 import { PothosValidationError } from "@pothos/core";
@@ -30,7 +36,12 @@ import {
   resourceFilterKey,
   resourceFilterPredicate,
 } from "./instance-resource-filter.ts";
-import { associatedResource, readableResourceNode } from "./readable.ts";
+import {
+  associatedResource,
+  readableResourceNode,
+  readableRevision,
+  resourceOwnedByInstance,
+} from "./readable.ts";
 import { Resource } from "./resource.ts";
 
 export const InstanceResourceConnection = builder.connectionObject<
@@ -121,6 +132,90 @@ export async function resolveInstanceResourcesByIds(
 
 const cursorTime =
   /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\d(?:\.\d{1,6})?Z$/u;
+
+/** @returns Local ownership and the latest readable receipt for a scoped resource. */
+export async function resolveInstanceResourceEvidence(
+  ctx: UserContext,
+  instanceId: Uuid,
+  resourceId: string,
+) {
+  if (!validateUuid(resourceId)) return null;
+  const [resource] = await ctx.db
+    .select({
+      ownedLocally: sql<boolean>`${resourceOwnedByInstance(instanceId, resources.id)}`,
+    })
+    .from(resources)
+    .where(
+      and(eq(resources.id, resourceId), instanceResourceScope(ctx, instanceId)),
+    );
+  if (resource === undefined) return null;
+
+  const [latestObservation] = await ctx.db
+    .select({
+      deliveryId: activityDeliveries.id,
+      sequence: resourceRevisions.sequence,
+    })
+    .from(resourceRevisions)
+    .innerJoin(
+      revisionReceipts,
+      eq(revisionReceipts.revisionId, resourceRevisions.id),
+    )
+    .innerJoin(
+      activityDeliveries,
+      eq(activityDeliveries.id, revisionReceipts.deliveryId),
+    )
+    .where(
+      and(
+        eq(resourceRevisions.resourceId, resourceId),
+        eq(activityDeliveries.instanceId, instanceId),
+        eq(activityDeliveries.direction, "inbound"),
+        readableRevision(ctx, resourceRevisions.id),
+      ),
+    )
+    .orderBy(
+      desc(activityDeliveries.created),
+      desc(activityDeliveries.id),
+      desc(resourceRevisions.sequence),
+    )
+    .limit(1);
+  return {
+    ownedLocally: resource.ownedLocally,
+    latestObservation: latestObservation ?? null,
+  };
+}
+
+type ResourceEvidence = NonNullable<
+  Awaited<ReturnType<typeof resolveInstanceResourceEvidence>>
+>;
+const InstanceResourceObservation = builder
+  .objectRef<NonNullable<ResourceEvidence["latestObservation"]>>(
+    "InstanceResourceObservation",
+  )
+  .implement({
+    fields: (t) => ({
+      sequence: t.exposeInt("sequence", {
+        description: "The exact revision preserved by the delivery.",
+      }),
+      deliveryId: t.globalID({
+        resolve: ({ deliveryId }) => ({
+          type: "ActivityDelivery",
+          id: deliveryId,
+        }),
+      }),
+    }),
+  });
+
+export const InstanceResourceEvidence = builder
+  .objectRef<ResourceEvidence>("InstanceResourceEvidence")
+  .implement({
+    fields: (t) => ({
+      ownedLocally: t.exposeBoolean("ownedLocally"),
+      latestObservation: t.expose("latestObservation", {
+        type: InstanceResourceObservation,
+        nullable: true,
+      }),
+    }),
+  });
 
 function parseCursor(
   cursor: string,
