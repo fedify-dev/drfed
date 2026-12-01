@@ -41,7 +41,9 @@ import type { TsdownPlugin } from "tsdown";
 import { type Alias, isAlias, isCollection, isPair, parseDocument } from "yaml";
 
 import type { KnownProperties } from "../src/known-properties.ts";
+import { isLanguageTag, parseLanguageTag } from "../src/language-tag.ts";
 
+const LOCALIZED_FIELDS = ["label", "description"] as const;
 const CATALOG_PATH = fileURLToPath(
   new URL("../src/properties.yaml", import.meta.url),
 );
@@ -123,15 +125,44 @@ const describeFailure = (unit: OutputUnit): string => {
   return `${location === "" ? "(catalog)" : location}: ${keywordOf(unit)}`;
 };
 
+const describeLanguage = (language: string): string => {
+  const tag = parseLanguageTag(language);
+  return tag === null
+    ? "not a language tag"
+    : `not a minimized language tag; write ${tag}`;
+};
+
+/**
+ * Describes the languages of localized text that are not written as the
+ * language tags `parseLanguageTag()` gives.
+ * @param catalog Catalog data that satisfies the schema.
+ * @returns A description of each such language, naming where it is.
+ */
+const languageFailures = (catalog: KnownProperties): readonly string[] =>
+  Object.entries(catalog).flatMap(([iri, entry]) =>
+    LOCALIZED_FIELDS.flatMap((field) =>
+      Object.keys(entry?.[field] ?? {})
+        .filter((language) => !isLanguageTag(language))
+        .map(
+          (language) =>
+            `${iri} > ${field} > ${language}: ${describeLanguage(language)}`,
+        ),
+    ),
+  );
+
+const listFailures = (failures: readonly string[]): string =>
+  failures.map((failure) => `  - ${failure}`).join("\n");
+
 /**
  * Parses and validates the catalog against its JSON Schema, with format
- * assertions enabled.
+ * assertions enabled, and checks that its languages are written as the
+ * language tags `parseLanguageTag()` gives.
  * @param catalogText The YAML text of the catalog.
  * @param schemaText The YAML text of the catalog's JSON Schema.
  * @returns The validated catalog data.
  * @throws {CatalogError} When either text fails to parse, has a key written
- *   as an alias, the catalog has duplicate keys, or the catalog does not
- *   satisfy the schema.
+ *   as an alias, the catalog has duplicate keys, the catalog does not
+ *   satisfy the schema, or a language is not written as such a tag.
  */
 export const compileCatalog = async (
   catalogText: string,
@@ -154,13 +185,17 @@ export const compileCatalog = async (
         ...new Set(leafFailures(output.errors ?? []).map(describeFailure)),
       ];
       throw new CatalogError(
-        `properties.yaml does not match its schema:\n${failures
-          .map((failure) => `  - ${failure}`)
-          .join("\n")}`,
+        `properties.yaml does not match its schema:\n${listFailures(failures)}`,
       );
     }
   } finally {
     unregisterSchema(schemaUri);
+  }
+  const languages = languageFailures(catalog as KnownProperties);
+  if (languages.length > 0) {
+    throw new CatalogError(
+      `properties.yaml has languages that are not minimized language tags:\n${listFailures(languages)}`,
+    );
   }
   return catalog as KnownProperties;
 };

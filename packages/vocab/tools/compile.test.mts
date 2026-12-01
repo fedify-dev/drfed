@@ -188,11 +188,47 @@ source: "https://example.com/docs"
         `${AS}actor`,
         ACTOR_BODY.replace("  en: Actor", "  en: Actor\n  fr_CA: Acteur"),
       ),
-      /label > fr_CA: pattern/u,
+      /actor > label > fr_CA: not a language tag$/mu,
     ));
 
-  it("accepts languages written as RFC 5646 language tags", async () => {
-    const tags = ["fr-CA", "zh-Hant-TW", "de-CH-1996", "EN-GB-OED", "x-drfed"];
+  it("rejects a grandfathered language tag", () =>
+    rejects(
+      entry(
+        `${AS}actor`,
+        ACTOR_BODY.replace("  en: Actor", "  en: Actor\n  i-klingon: Actor"),
+      ),
+      /actor > label > i-klingon: not a language tag$/mu,
+    ));
+
+  it("rejects a language that is not minimized, naming its minimized tag", () =>
+    rejects(
+      entry(
+        `${AS}actor`,
+        ACTOR_BODY.replace(
+          "  en: Identifies",
+          "  ko-KR: 행위자\n  en: Identifies",
+        ).replace("  en: Actor", "  en: Actor\n  zh-Hant-TW: 行為者"),
+      ),
+      new RegExp(
+        [
+          "actor > label > zh-Hant-TW: not a minimized language tag; write zh-TW$",
+          "actor > description > ko-KR: not a minimized language tag; write ko$",
+        ].join("\n.*"),
+        "mu",
+      ),
+    ));
+
+  it("rejects a language written in another case", () =>
+    rejects(
+      entry(
+        `${AS}actor`,
+        ACTOR_BODY.replace("  en: Actor", "  en: Actor\n  fr-ca: Acteur"),
+      ),
+      /actor > label > fr-ca: not a minimized language tag; write fr-CA$/mu,
+    ));
+
+  it("accepts minimized language tags", async () => {
+    const tags = ["fr-CA", "zh-TW", "de-CH-1996", "pt-PT", "es-419", "ko"];
     const labels = tags.map((tag) => `  ${tag}: Actor`).join("\n");
     const catalog = await compileCatalog(
       entry(

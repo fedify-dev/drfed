@@ -20,8 +20,10 @@ import { describe, it } from "node:test";
 
 import {
   type KnownProperties,
+  type LocalizedText,
   knownProperties,
 } from "@drfed/vocab/known-properties";
+import { isLanguageTag, parseLanguageTag } from "@drfed/vocab/language-tag";
 
 const AS = "https://www.w3.org/ns/activitystreams#";
 const ACTOR = `${AS}actor`;
@@ -59,6 +61,32 @@ describe("knownProperties", () => {
     assert.ok(mayMiss);
   });
 
+  it("types a known language as a property that may be missing", () => {
+    const actor = knownProperties[ACTOR];
+    assert.ok(actor);
+    // Fails to type-check if a known tag stops being a property or its type
+    // drops undefined.
+    const korean: string | undefined = actor.label.ko;
+    const mayMiss: undefined extends LocalizedText["ko"] ? true : false = true;
+    assert.ok(mayMiss);
+    assert.equal(korean, undefined);
+  });
+
+  it("takes a tag that is not one of the known tags", () => {
+    const actor = knownProperties[ACTOR];
+    assert.ok(actor);
+    // Fails to type-check if LocalizedText stops taking any string as a key.
+    const zainichi: string | undefined = actor.label["ko-JP"];
+    assert.equal(zainichi, undefined);
+  });
+
+  it("looks up a parsed language tag", () => {
+    const actor = knownProperties[ACTOR];
+    const tag = parseLanguageTag("EN-us");
+    assert.ok(actor && tag);
+    assert.equal(actor.label[tag], "Actor");
+  });
+
   it("returns undefined for Object.prototype members", () => {
     assert.equal(Object.getPrototypeOf(knownProperties), null);
     for (const key of [
@@ -85,6 +113,18 @@ describe("knownProperties", () => {
       assert.ok(entry.description.en.length > 0, iri);
       assert.ok(URL.canParse(entry.source), iri);
       for (const type of entry.range ?? []) assert.ok(isAbsoluteIri(type), iri);
+    }
+  });
+
+  it("keys localized text by minimized language tags", () => {
+    for (const [iri, entry] of Object.entries(knownProperties)) {
+      assert.ok(entry, iri);
+      for (const language of [
+        ...Object.keys(entry.label),
+        ...Object.keys(entry.description),
+      ]) {
+        assert.ok(isLanguageTag(language), `${iri} > ${language}`);
+      }
     }
   });
 

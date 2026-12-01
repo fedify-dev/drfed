@@ -13,14 +13,19 @@
 //
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
+import type { KnownLocalizedText } from "./language-tag.ts";
 import catalog from "./properties.yaml";
 
 /**
- * Text keyed by BCP 47 language tag.  English is always present; any other
- * language may be missing, so its type includes `undefined` whatever the
- * consumer's compiler options are.
+ * Text keyed by language tag.  Each of the known tags, such as `ko`, is a
+ * property described with the language it names, and any other string, such
+ * as `ko-JP`, is accepted as a key.  The catalog writes its languages in the
+ * form `parseLanguageTag()` gives, so look up a tag that may not be in that
+ * form, such as one a user typed, with the tag it returns.  English is always
+ * present; any other language may be missing, so its type includes
+ * `undefined` whatever the consumer's compiler options are.
  */
-export interface LocalizedText {
+export interface LocalizedText extends KnownLocalizedText {
   readonly en: string;
   readonly [language: string]: string | undefined;
 }

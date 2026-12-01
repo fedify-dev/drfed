@@ -50,6 +50,10 @@
     "./known-properties": {
       "types": "./dist/known-properties.d.mts",
       "default": "./dist/known-properties.mjs"
+    },
+    "./language-tag": {
+      "types": "./dist/language-tag.d.mts",
+      "default": "./dist/language-tag.mjs"
     }
   },
   "files": [
@@ -59,7 +63,8 @@
   "tsdown": {
     "entry": [
       "src/index.ts",
-      "src/known-properties.ts"
+      "src/known-properties.ts",
+      "src/language-tag.ts"
     ],
     "dts": {
       "sourcemap": true,

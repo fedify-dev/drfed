@@ -26,12 +26,12 @@ console.log(actor?.label.en); // "Actor"
 ~~~~
 
 Each entry has a `label` and a `description` keyed by language tag, always
-with English text, and a `source` link to the property's definition.  `range`
-lists the types and datatypes the vocabulary declares, a value being one of
-them, and `multiple` says
-whether it allows more than one value; both are absent when the vocabulary
-does not say, and an absent `multiple` does not mean single-valued.  Terms
-that share a label but expand to different IRIs are separate entries.
+with English text under `en`, and a `source` link to the property's
+definition.  `range` lists the types and datatypes the vocabulary declares, a
+value being one of them, and `multiple` says whether it allows more than one
+value; both are absent when the vocabulary does not say, and an absent
+`multiple` does not mean single-valued.  Terms that share a label but expand to
+different IRIs are separate entries.
 
 The catalog is not a validation rule.  An unlisted IRI returns `undefined`,
 which only means there is no metadata for it, and a listed entry does not mean
@@ -63,9 +63,51 @@ edit *src/properties.yaml*:
 The build validates the file against *src/properties.schema.yaml*
 and fails on duplicate keys, keys written as YAML aliases, keys that are not
 absolute IRIs, missing English text, text of whitespace alone, and languages
-that are not RFC 5646 language tags, such as `fr_CA` for `fr-CA`.
+not written as the language tags `parseLanguageTag()` gives, such as `fr_CA`
+for `fr-CA` or `en-US` for `en`.
 `@drfed/vocab/known-properties` contains the validated data only, not the YAML
 files or a YAML parser.
+
+
+Language tags
+-------------
+
+`@drfed/vocab/language-tag`, also exported from `@drfed/vocab`, exports the
+`LanguageTag` type that keys `LocalizedText`, and two functions:
+
+ -  `parseLanguageTag()` reduces a language tag to the base name of its
+    minimized locale, as `new Intl.Locale(tag).minimize().baseName` gives, or
+    returns `null` when the runtime's locale parser rejects it.  `EN-us`
+    becomes `en`, `zh-Hant-TW` becomes `zh-TW`, and `fr_CA` and grandfathered
+    tags such as `i-klingon` give `null`.
+ -  `isLanguageTag()` tells whether a value is already in that form.
+
+`KNOWN_LANGUAGE_TAGS` lists 675 tags: the minimized forms of the two-letter
+language subtags that the [IANA Language Subtag Registry] lists without
+deprecation and of the locales that [CLDR] lists as available, such as `zh-TW`
+for `zh-Hant`.  `LocalizedText` has a property for each of them, described
+with the language it names in `KnownLocalizedText`, and takes any other
+string as a key too, such as `ko-JP`.  The catalog writes its languages in
+the form `parseLanguageTag()` gives, so look up a tag that may not be in that
+form with the tag it returns:
+
+~~~~ ts
+import { knownProperties, parseLanguageTag } from "@drfed/vocab";
+
+const actor = knownProperties["https://www.w3.org/ns/activitystreams#actor"];
+console.log(actor?.label.ko);
+
+const tag = parseLanguageTag("zh-Hant-TW"); // "zh-TW"
+console.log(tag == null ? undefined : actor?.label[tag]);
+~~~~
+
+If a tag is missing from the list, issues and contributions are welcome.
+
+The form follows the likely subtags of the runtime's locale data, so another
+version of Node.js may minimize a tag differently.
+
+[IANA Language Subtag Registry]: https://www.iana.org/assignments/language-subtag-registry/language-subtag-registry
+[CLDR]: https://github.com/unicode-org/cldr-json/blob/main/cldr-json/cldr-core/availableLocales.json
 
 
 Namespace checks
