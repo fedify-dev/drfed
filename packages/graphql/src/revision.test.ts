@@ -1197,10 +1197,11 @@ async function receipt(
 
 describe("LocalInstance.searchObjects", () => {
   const operation = `
-    query Search($instance: ID!, $expression: SearchExpressionInput!, $asOf: DateTime!, $after: String) {
+    query Search($instance: ID!, $expression: SearchExpressionInput!, $asOf: DateTime!, $after: String, $first: Int = 5) {
       node(id: $instance) {
         ... on LocalInstance {
-          searchObjects(expression: $expression, asOf: $asOf, first: 5, after: $after) {
+          searchObjects(expression: $expression, asOf: $asOf, first: $first, after: $after) {
+            totalCount
             edges {
               node {
                 revision { id document resource { id iri } }
@@ -1249,6 +1250,7 @@ describe("LocalInstance.searchObjects", () => {
       assert.equal(result.errors, undefined, JSON.stringify(result.errors));
       const connection = result.data?.node.searchObjects;
       assert.ok(connection);
+      assert.equal(connection.totalCount, 1);
       assert.deepEqual(connection.edges, [
         {
           node: {
@@ -1306,6 +1308,119 @@ describe("LocalInstance.searchObjects", () => {
         JSON.stringify(result.errors),
         /Not authorized to read fields for LocalInstance/u,
       );
+    });
+  });
+
+  it("counts all distinct matches before paging and binds cursors to the search", async () => {
+    await withWriter(async ({ harness: { db }, query }) => {
+      const other = await seedWorkspace(db);
+      // The admin can read both instances, so this exercises cursor scope.
+      const { auth } = await seedViewer(db, { admin: true });
+      const cutoff = Temporal.Instant.from(asOf);
+      const observed = cutoff.subtract({ seconds: 1 });
+      const matches = [];
+      for (const suffix of ["a", "b", "c"]) {
+        const match = await receive(
+          db,
+          `${CAROL}/notes/${suffix}`,
+          [],
+          "needle",
+        );
+        await receipt(
+          db,
+          match.revisionId,
+          localInstanceId,
+          "object",
+          observed,
+        );
+        matches.push(match);
+      }
+      await receipt(
+        db,
+        matches[0]!.revisionId,
+        localInstanceId,
+        "object",
+        cutoff,
+      );
+      const nonmatch = await receive(
+        db,
+        `${CAROL}/notes/no-match`,
+        [],
+        "different",
+      );
+      await receipt(
+        db,
+        nonmatch.revisionId,
+        localInstanceId,
+        "object",
+        observed,
+      );
+      const elsewhere = await receive(
+        db,
+        `${CAROL}/notes/elsewhere`,
+        [],
+        "needle",
+      );
+      await receipt(db, elsewhere.revisionId, other, "object", observed);
+
+      const expected = matches.sort((left, right) =>
+        right.resourceId.localeCompare(left.resourceId),
+      );
+      let after: string | undefined;
+      let firstCursor: string | undefined;
+      for (const [index, match] of [...expected, undefined].entries()) {
+        const result = await query(
+          operation,
+          { ...variables, first: 1, after },
+          auth,
+        );
+        assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+        const page = result.data?.node.searchObjects;
+        assert.ok(page);
+        assert.equal(page.totalCount, matches.length);
+        assert.equal(page.edges.length, match == null ? 0 : 1);
+        assert.equal(
+          page.edges[0]?.node.revision.id,
+          match && revisionId(match.revisionId),
+        );
+        assert.equal(page.pageInfo.hasNextPage, index < matches.length - 1);
+        after = page.pageInfo.endCursor ?? undefined;
+        firstCursor ??= after;
+      }
+      assert.ok(firstCursor);
+      for (const changed of [
+        { instance: Buffer.from(`LocalInstance:${other}`).toString("base64") },
+        {
+          expression: {
+            contains: { ...variables.expression.contains, text: "different" },
+          },
+        },
+      ]) {
+        const result = await query(
+          operation,
+          { ...variables, ...changed, after: firstCursor },
+          auth,
+        );
+        assert.match(
+          JSON.stringify(result.errors),
+          /Invalid object search cursor/u,
+        );
+      }
+      const empty = await query(
+        operation,
+        {
+          ...variables,
+          expression: {
+            contains: {
+              ...variables.expression.contains,
+              text: "no such text",
+            },
+          },
+        },
+        auth,
+      );
+      assert.equal(empty.errors, undefined, JSON.stringify(empty.errors));
+      assert.equal(empty.data?.node.searchObjects.totalCount, 0);
     });
   });
 
