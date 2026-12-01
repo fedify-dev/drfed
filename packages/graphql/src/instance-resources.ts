@@ -1,0 +1,194 @@
+// DrFed: A web-based platform for developing and debugging ActivityPub apps
+// Copyright (C) 2026 DrFed team
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+import { resources } from "@drfed/models/schema";
+import { type Uuid, validateUuid } from "@drfed/models/uuid";
+import { PothosValidationError } from "@pothos/core";
+import { and, count, desc, eq, sql } from "drizzle-orm";
+import type { GraphQLResolveInfo } from "graphql";
+
+import builder, { type UserContext } from "./builder.ts";
+import { selectsTotalCount } from "./connection-count.ts";
+import { associatedResource, readableResourceNode } from "./readable.ts";
+import { Resource } from "./resource.ts";
+
+export const InstanceResourceConnection = builder.connectionObject<
+  typeof Resource,
+  { totalCount: number | undefined },
+  false,
+  false
+>({
+  name: "InstanceResourceConnection",
+  type: Resource,
+  edgesNullable: false,
+  nodeNullable: false,
+  fields: (t) => ({
+    totalCount: t.int({
+      description:
+        "The number of readable resources of this kind associated with this instance before pagination.",
+      resolve(connection) {
+        if (connection.totalCount === undefined) {
+          throw new Error("Instance resource count was not selected");
+        }
+        return connection.totalCount;
+      },
+    }),
+  }),
+});
+
+type BrowseKind = "activity" | "object" | "collection";
+
+const cursorTime =
+  /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\d(?:\.\d{1,6})?Z$/u;
+
+function parseCursor(cursor: string, instanceId: Uuid, kind: BrowseKind) {
+  const invalid = new PothosValidationError(
+    "Invalid instance resource cursor.",
+  );
+  if (cursor.length > 256) throw invalid;
+  const bytes = Buffer.from(cursor, "base64url");
+  if (bytes.toString("base64url") !== cursor) throw invalid;
+  let value: unknown;
+  try {
+    value = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    throw invalid;
+  }
+  if (!Array.isArray(value) || value.length !== 4) throw invalid;
+  const [instance, resourceKind, created, id] = value;
+  if (
+    instance !== instanceId ||
+    resourceKind !== kind ||
+    typeof created !== "string" ||
+    !cursorTime.test(created) ||
+    !validateUuid(id)
+  ) {
+    throw invalid;
+  }
+  try {
+    return { created: Temporal.Instant.from(created), id };
+  } catch {
+    throw invalid;
+  }
+}
+
+interface BrowseArguments {
+  first?: number | null | undefined;
+  after?: string | null | undefined;
+}
+
+/**
+ * Lists resources for a parent instance already authorized by its type scope.
+ * @param ctx The viewer and database.
+ * @param instanceId The parent local instance ID.
+ * @param kind The resource kind to list.
+ * @param args Forward pagination arguments.
+ * @param info The connection selection.
+ * @returns A page of readable canonical resources and its optional total.
+ */
+export async function resolveInstanceResources(
+  ctx: UserContext,
+  instanceId: Uuid,
+  kind: BrowseKind,
+  args: BrowseArguments,
+  info: GraphQLResolveInfo,
+) {
+  const first = args.first ?? 20;
+  if (first < 0 || first > 100) {
+    throw new PothosValidationError(
+      "Instance resource first must be between 0 and 100.",
+    );
+  }
+  const after =
+    args.after == null ? undefined : parseCursor(args.after, instanceId, kind);
+  // The registry has one row per resource. Association uses EXISTS, so each
+  // matching resource contributes exactly once regardless of its receipts.
+  const matched = ctx.db.$with("matched_instance_resources").as(
+    ctx.db
+      .select()
+      .from(resources)
+      .where(
+        and(
+          eq(resources.kind, kind),
+          associatedResource(instanceId, resources.id),
+          readableResourceNode(ctx, resources.id),
+        ),
+      ),
+  );
+  const page = ctx.db
+    .select()
+    .from(matched)
+    .where(
+      after === undefined
+        ? undefined
+        : sql`(${matched.created}, ${matched.id}) <
+      (${after.created.toString()}::timestamptz, ${after.id}::uuid)`,
+    )
+    .orderBy(desc(matched.created), desc(matched.id))
+    .limit(first + 1)
+    .as("instance_resource_page");
+
+  const order = [desc(page.created), desc(page.id)] as const;
+  let rows;
+  let totalCount: number | undefined;
+  if (selectsTotalCount(info)) {
+    const totals = ctx.db
+      .select({ total: count().as("total") })
+      .from(matched)
+      .as("instance_resource_totals");
+    // Keep the total for empty pages and read the count and page in one statement.
+    const result = await ctx.db
+      .with(matched)
+      .select({
+        resource: {
+          id: page.id,
+          iri: page.iri,
+          kind: page.kind,
+          created: page.created,
+        },
+        total: totals.total,
+      })
+      .from(totals)
+      .leftJoin(page, sql`true`)
+      .orderBy(...order);
+    rows = result.flatMap(({ resource }) =>
+      resource == null ? [] : [resource],
+    );
+    totalCount = result[0]?.total ?? 0;
+  } else {
+    rows = await ctx.db
+      .with(matched)
+      .select()
+      .from(page)
+      .orderBy(...order);
+  }
+  const edges = rows.slice(0, first).map((node) => ({
+    node,
+    cursor: Buffer.from(
+      JSON.stringify([instanceId, kind, node.created.toString(), node.id]),
+    ).toString("base64url"),
+  }));
+  return {
+    edges,
+    totalCount,
+    pageInfo: {
+      hasNextPage: rows.length > first,
+      hasPreviousPage: false,
+      startCursor: edges[0]?.cursor ?? null,
+      endCursor: edges.at(-1)?.cursor ?? null,
+    },
+  };
+}
