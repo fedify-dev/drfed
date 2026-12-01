@@ -14,10 +14,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-import { resources } from "@drfed/models/schema";
+import { type Resource as ResourceRow, resources } from "@drfed/models/schema";
 import { type Uuid, validateUuid } from "@drfed/models/uuid";
 import { PothosValidationError } from "@pothos/core";
-import { and, count, desc, eq, sql } from "drizzle-orm";
+import { type SQL, and, count, desc, eq, sql } from "drizzle-orm";
 import type { GraphQLResolveInfo } from "graphql";
 
 import builder, { type UserContext } from "./builder.ts";
@@ -50,6 +50,27 @@ export const InstanceResourceConnection = builder.connectionObject<
 });
 
 type BrowseKind = "activity" | "object" | "collection";
+
+function instanceResourceScope(ctx: UserContext, instanceId: Uuid): SQL {
+  return sql`(${associatedResource(instanceId, resources.id)} and ${readableResourceNode(ctx, resources.id)})`;
+}
+
+/** @returns The readable resource in the authorized parent instance, or null. */
+export async function resolveInstanceResource(
+  ctx: UserContext,
+  instanceId: Uuid,
+  resourceId: string,
+): Promise<ResourceRow | null> {
+  if (!validateUuid(resourceId)) return null;
+  const [resource] = await ctx.db
+    .select()
+    .from(resources)
+    .where(
+      and(eq(resources.id, resourceId), instanceResourceScope(ctx, instanceId)),
+    )
+    .limit(1);
+  return resource ?? null;
+}
 
 const cursorTime =
   /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\d(?:\.\d{1,6})?Z$/u;
@@ -121,11 +142,7 @@ export async function resolveInstanceResources(
       .select()
       .from(resources)
       .where(
-        and(
-          eq(resources.kind, kind),
-          associatedResource(instanceId, resources.id),
-          readableResourceNode(ctx, resources.id),
-        ),
+        and(eq(resources.kind, kind), instanceResourceScope(ctx, instanceId)),
       ),
   );
   const page = ctx.db

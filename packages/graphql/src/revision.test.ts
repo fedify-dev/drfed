@@ -1810,6 +1810,93 @@ describe("LocalInstance resource connections", () => {
   });
 });
 
+describe("LocalInstance.resource", () => {
+  const operation = `
+    query InstanceResource($instance: ID!, $resource: ID!, $checkGlobal: Boolean! = true) {
+      scoped: node(id: $instance) {
+        ... on LocalInstance {
+          resource(id: $resource) {
+            id
+            detail { __typename }
+            currentRevision { document }
+          }
+        }
+      }
+      global: node(id: $resource) @include(if: $checkGlobal) { id }
+    }
+  `;
+  const instanceId = (id: Uuid) =>
+    Buffer.from(`LocalInstance:${id}`).toString("base64");
+
+  it("opens a revision-only resource only through its associated instance", async () => {
+    await withWriter(async ({ harness: { db }, account, auth, query }) => {
+      const other = await seedWorkspace(db);
+      await db.insert(schema.instanceMembers).values({
+        accountId: account.id,
+        instanceId: other,
+        accepted: created,
+        created,
+      });
+      const received = await receive(
+        db,
+        `${CAROL}/notes/scoped-detail`,
+        [ACTOR_IRI],
+        "private snapshot",
+      );
+      await receipt(db, received.revisionId);
+      const resource = globalId("Resource", received.resourceId);
+      const variables = { instance: instanceId(localInstanceId), resource };
+      const owner = await query(operation, variables, auth);
+      assert.equal(owner.errors, undefined, JSON.stringify(owner.errors));
+      assert.equal(owner.data?.scoped.resource.id, resource);
+      assert.equal(owner.data?.scoped.resource.detail, null);
+      assert.equal(
+        owner.data?.scoped.resource.currentRevision.document.content,
+        "private snapshot",
+      );
+
+      const elsewhere = await query(
+        operation,
+        { ...variables, instance: instanceId(other) },
+        auth,
+      );
+      assert.equal(
+        elsewhere.errors,
+        undefined,
+        JSON.stringify(elsewhere.errors),
+      );
+      assert.deepEqual(elsewhere.data, {
+        scoped: { resource: null },
+        global: { id: resource },
+      });
+
+      const unknown = await query(
+        operation,
+        {
+          ...variables,
+          resource: globalId("Resource", uuidV7()),
+          checkGlobal: false,
+        },
+        auth,
+      );
+      assert.equal(unknown.errors, undefined, JSON.stringify(unknown.errors));
+      assert.equal(unknown.data?.scoped.resource, null);
+
+      const { auth: otherAuth } = await seedViewer(db, { memberOf: other });
+      const denied = await query(
+        operation,
+        { ...variables, checkGlobal: false },
+        otherAuth,
+      );
+      assert.deepEqual(denied.data, { scoped: null });
+      assert.match(
+        JSON.stringify(denied.errors),
+        /Not authorized to read fields for LocalInstance/u,
+      );
+    });
+  });
+});
+
 async function associatedResources(
   db: Database,
   instanceId: Uuid,
