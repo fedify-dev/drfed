@@ -80,6 +80,21 @@ const InstanceRef = builder.drizzleNode("instances", {
 
 export const Instance: DrFedObjectRef = InstanceRef;
 
+// Ownership and delivery receipts use Instance.id, not LocalInstance.id.
+const backingInstance = {
+  with: { instance: { columns: { id: true } } },
+} as const;
+const emptyResourceConnection = {
+  edges: [],
+  totalCount: 0,
+  pageInfo: {
+    hasNextPage: false,
+    hasPreviousPage: false,
+    startCursor: null,
+    endCursor: null,
+  },
+};
+
 const LocalInstanceRef = builder.drizzleNode("localInstances", {
   name: "LocalInstance",
   description:
@@ -126,20 +141,24 @@ const LocalInstanceRef = builder.drizzleNode("localInstances", {
       nullable: true,
       description:
         "A readable resource associated with this instance, or null if it is unknown, unreadable, or outside this instance.",
-      select: { columns: { id: true } },
+      select: backingInstance,
       args: { id: t.arg.globalID({ for: Resource, required: true }) },
-      resolve: (instance, { id }, ctx) =>
-        resolveInstanceResource(ctx, instance.id, id.id),
+      resolve: (local, { id }, ctx) =>
+        local.instance == null
+          ? null
+          : resolveInstanceResource(ctx, local.instance.id, id.id),
     }),
     resourceByIri: t.field({
       type: Resource,
       nullable: true,
       description:
         "Looks up an exact IRI among readable resources associated with this instance. Does not fetch the IRI.",
-      select: { columns: { id: true } },
+      select: backingInstance,
       args: { iri: t.arg({ type: "IRI", required: true }) },
-      resolve: (instance, { iri }, ctx) =>
-        resolveInstanceResourceByIri(ctx, instance.id, iri),
+      resolve: (local, { iri }, ctx) =>
+        local.instance == null
+          ? null
+          : resolveInstanceResourceByIri(ctx, local.instance.id, iri),
     }),
     ...Object.fromEntries(
       (
@@ -153,14 +172,22 @@ const LocalInstanceRef = builder.drizzleNode("localInstances", {
         t.field({
           type: InstanceResourceConnection,
           description: `Readable ${field} associated with this instance, newest DrFed registration first. This is not publication or observation order.`,
-          select: { columns: { id: true } },
+          select: backingInstance,
           args: {
             first: t.arg.int(),
             after: t.arg.string(),
             filter: t.arg({ type: InstanceResourceFilter }),
           },
-          resolve: (instance, args, ctx, info) =>
-            resolveInstanceResources(ctx, instance.id, kind, args, info),
+          resolve: (local, args, ctx, info) =>
+            local.instance == null
+              ? emptyResourceConnection
+              : resolveInstanceResources(
+                  ctx,
+                  local.instance.id,
+                  kind,
+                  args,
+                  info,
+                ),
         }),
       ]),
     ),
@@ -168,15 +195,17 @@ const LocalInstanceRef = builder.drizzleNode("localInstances", {
       type: ObjectSearchConnection,
       description:
         "Searches readable object revisions observed by this instance at the given cutoff.",
-      select: { columns: { id: true } },
+      select: backingInstance,
       args: {
         expression: t.arg({ type: SearchExpressionInput, required: true }),
         asOf: t.arg({ type: "DateTime", required: true }),
         first: t.arg.int(),
         after: t.arg.string(),
       },
-      resolve: (instance, args, ctx, info) =>
-        resolveObjectSearch(ctx, instance.id, args, info),
+      resolve: (local, args, ctx, info) =>
+        local.instance == null
+          ? emptyResourceConnection
+          : resolveObjectSearch(ctx, local.instance.id, args, info),
     }),
   }),
 });
