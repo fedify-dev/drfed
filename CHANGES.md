@@ -188,7 +188,7 @@ To be released.
     properties major fediverse implementations send, keyed by absolute property
     IRI.  Entries also give the declared range and whether multiple values are
     allowed when the vocabulary defines them, and looking up an unlisted IRI
-    returns `undefined`.  [[#186] by ChanHaeng Lee\]
+    returns `undefined`.  [[#186], [#189] by ChanHaeng Lee\]
  -  Added `validateDocument()` in `@drfed/models/document` for parsed
     ActivityStreams documents. It returns structured errors and compatibility
     warnings with original nested field and list-entry paths, preserves custom
@@ -228,6 +228,7 @@ To be released.
 [#166]: https://github.com/fedify-dev/drfed/pull/166
 [#173]: https://github.com/fedify-dev/drfed/pull/173
 [#186]: https://github.com/fedify-dev/drfed/issues/186
+[#189]: https://github.com/fedify-dev/drfed/pull/189
 
 
 Version 0.1.0
