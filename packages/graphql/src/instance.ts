@@ -26,6 +26,7 @@ import { InstanceResourceFilter } from "./instance-resource-filter.ts";
 import {
   InstanceResourceConnection,
   resolveInstanceResource,
+  resolveInstanceResourceByIri,
   resolveInstanceResources,
 } from "./instance-resources.ts";
 import { Resource } from "./resource.ts";
@@ -129,6 +130,16 @@ const LocalInstanceRef = builder.drizzleNode("localInstances", {
       args: { id: t.arg.globalID({ for: Resource, required: true }) },
       resolve: (instance, { id }, ctx) =>
         resolveInstanceResource(ctx, instance.id, id.id),
+    }),
+    resourceByIri: t.field({
+      type: Resource,
+      nullable: true,
+      description:
+        "Looks up an exact IRI among readable resources associated with this instance. Does not fetch the IRI.",
+      select: { columns: { id: true } },
+      args: { iri: t.arg({ type: "IRI", required: true }) },
+      resolve: (instance, { iri }, ctx) =>
+        resolveInstanceResourceByIri(ctx, instance.id, iri),
     }),
     ...Object.fromEntries(
       (

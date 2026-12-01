@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 
 import { type Resource as ResourceRow, resources } from "@drfed/models/schema";
 import { type Uuid, validateUuid } from "@drfed/models/uuid";
+import type { AbsoluteIri } from "@drfed/search-query";
 import { PothosValidationError } from "@pothos/core";
 import { type SQL, and, count, desc, eq, sql } from "drizzle-orm";
 import type { GraphQLResolveInfo } from "graphql";
@@ -63,18 +64,33 @@ function instanceResourceScope(ctx: UserContext, instanceId: Uuid): SQL {
 }
 
 /** @returns The readable resource in the authorized parent instance, or null. */
-export async function resolveInstanceResource(
+export function resolveInstanceResource(
   ctx: UserContext,
   instanceId: Uuid,
   resourceId: string,
 ): Promise<ResourceRow | null> {
-  if (!validateUuid(resourceId)) return null;
+  if (!validateUuid(resourceId)) return Promise.resolve(null);
+  return findInstanceResource(ctx, instanceId, eq(resources.id, resourceId));
+}
+
+/** @returns The resource registered under this exact IRI, if in scope. */
+export function resolveInstanceResourceByIri(
+  ctx: UserContext,
+  instanceId: Uuid,
+  iri: AbsoluteIri,
+): Promise<ResourceRow | null> {
+  return findInstanceResource(ctx, instanceId, eq(resources.iri, iri.value));
+}
+
+async function findInstanceResource(
+  ctx: UserContext,
+  instanceId: Uuid,
+  key: SQL,
+): Promise<ResourceRow | null> {
   const [resource] = await ctx.db
     .select()
     .from(resources)
-    .where(
-      and(eq(resources.id, resourceId), instanceResourceScope(ctx, instanceId)),
-    )
+    .where(and(key, instanceResourceScope(ctx, instanceId)))
     .limit(1);
   return resource ?? null;
 }
