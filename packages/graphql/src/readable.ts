@@ -175,11 +175,11 @@ const typedOwner = sql`case ${associated.kind}
   )
 end`;
 
-const localTypedOwner = (instanceId: Uuid): SQL => sql`exists (
+const localTypedOwner = (instanceId?: Uuid): SQL => sql`exists (
   select 1 from ${actors} ${associatedOwner}
-  where ${associatedOwner.instanceId} = ${instanceId}
-    and ${associatedOwner.localId} is not null
+  where ${associatedOwner.localId} is not null
     and ${associatedOwner.id} = ${typedOwner}
+    ${instanceId == null ? sql.empty() : sql`and ${associatedOwner.instanceId} = ${instanceId}`}
 )`;
 
 const localRevisionOwner = (instanceId: Uuid): SQL => sql`(
@@ -232,6 +232,21 @@ export function associatedResource(instanceId: Uuid, id: SQLWrapper): SQL {
             and (${localRevisionOwner(instanceId)} or ${inboundReceipt(instanceId)})
         )
       )
+  )`;
+}
+
+/** @returns Whether DrFed has local ownership or a local save for the resource. */
+export function locallyOriginatedResource(id: SQLWrapper): SQL {
+  return sql`exists (
+    select 1 from ${resources} ${associated}
+    where ${associated.id} = ${id} and (
+      ${localTypedOwner()}
+      or exists (
+        select 1 from ${resourceRevisions} ${associatedRevisions}
+        where ${associatedRevisions.resourceId} = ${associated.id}
+          and ${associatedRevisions.capture} = 'local'
+      )
+    )
   )`;
 }
 
