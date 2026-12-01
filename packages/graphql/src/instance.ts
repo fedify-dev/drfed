@@ -22,6 +22,10 @@ import { DrizzleQueryError } from "drizzle-orm";
 import { eq } from "drizzle-orm/sql/expressions";
 
 import builder, { type DrFedObjectRef } from "./builder.ts";
+import {
+  InstanceResourceConnection,
+  resolveInstanceResources,
+} from "./instance-resources.ts";
 import { ObjectSearchConnection, resolveObjectSearch } from "./search-entry.ts";
 import { SearchExpressionInput } from "./search-expression-transport.ts";
 
@@ -113,6 +117,25 @@ const LocalInstanceRef = builder.drizzleNode("localInstances", {
       description: "The expire date of the instance.",
     }),
     maxActors: t.exposeInt("maxActors"),
+    ...Object.fromEntries(
+      (
+        [
+          ["activities", "activity"],
+          ["objects", "object"],
+          ["collections", "collection"],
+        ] as const
+      ).map(([field, kind]) => [
+        field,
+        t.field({
+          type: InstanceResourceConnection,
+          description: `Readable ${field} associated with this instance, newest DrFed registration first. This is not publication or observation order.`,
+          select: { columns: { id: true } },
+          args: { first: t.arg.int(), after: t.arg.string() },
+          resolve: (instance, args, ctx, info) =>
+            resolveInstanceResources(ctx, instance.id, kind, args, info),
+        }),
+      ]),
+    ),
     searchObjects: t.field({
       type: ObjectSearchConnection,
       description:

@@ -1631,6 +1631,185 @@ describe("Readable object states at an instance cutoff", () => {
   });
 });
 
+describe("LocalInstance resource connections", () => {
+  const instanceNodeId = (id: Uuid) =>
+    Buffer.from(`LocalInstance:${id}`).toString("base64");
+  const browseObjects = `
+    query BrowseObjects($instance: ID!, $first: Int!, $after: String) {
+      node(id: $instance) {
+        ... on LocalInstance {
+          objects(first: $first, after: $after) {
+            totalCount
+            edges { node { id } }
+            pageInfo { endCursor hasNextPage }
+          }
+        }
+      }
+    }
+  `;
+
+  it("lists saved unsent activities, revision-only objects, and owned collections", async () => {
+    await withWriter(async ({ harness: { db }, auth, query, save }) => {
+      const [activity] = await save(
+        { type: "Like", object: "https://remote.example/notes/example" },
+        ACTIVITY,
+      );
+      const [object] = await save({ type: "Note", content: "saved only" });
+      assert.ok(activity && object);
+      assert.equal(await db.$count(schema.activityDeliveries), 0);
+      assert.equal(
+        await db.$count(schema.objects, eq(schema.objects.id, object.id)),
+        0,
+      );
+
+      const result = await query(
+        `query BrowseInstance($instance: ID!) {
+          node(id: $instance) {
+            ... on LocalInstance {
+              activities(first: 10) { totalCount edges { node { id kind } } }
+              objects(first: 10) { totalCount edges { node { id kind } } }
+              collections(first: 10) { edges { node { iri kind } } }
+            }
+          }
+        }`,
+        { instance: instanceNodeId(localInstanceId) },
+        auth,
+      );
+      assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+      const instance = result.data?.node;
+      assert.ok(instance);
+      assert.deepEqual(instance.activities, {
+        totalCount: 1,
+        edges: [
+          { node: { id: globalId("Resource", activity.id), kind: "activity" } },
+        ],
+      });
+      assert.deepEqual(instance.objects, {
+        totalCount: 1,
+        edges: [
+          { node: { id: globalId("Resource", object.id), kind: "object" } },
+        ],
+      });
+      assert.ok(
+        instance.collections.edges.some(
+          ({ node }: { node: { iri: string; kind: string } }) =>
+            node.iri === FEATURED_IRI && node.kind === "collection",
+        ),
+      );
+    });
+  });
+
+  it("pages tied objects by resource ID and counts a repeated receipt once", async () => {
+    await withWriter(async ({ harness: { db }, auth, query }) => {
+      const left = await receive(
+        db,
+        `${CAROL}/notes/list-a`,
+        [ACTOR_IRI],
+        "first",
+      );
+      const right = await receive(
+        db,
+        `${CAROL}/notes/list-b`,
+        [ACTOR_IRI],
+        "second",
+      );
+      const [higher, lower] =
+        left.resourceId > right.resourceId ? [left, right] : [right, left];
+      for (const { resourceId, revisionId: observedRevision } of [
+        higher,
+        lower,
+      ]) {
+        await db
+          .update(schema.resources)
+          .set({ created })
+          .where(eq(schema.resources.id, resourceId));
+        await receipt(db, observedRevision);
+      }
+      await receipt(db, lower.revisionId);
+
+      const variables = { instance: instanceNodeId(localInstanceId), first: 1 };
+      const first = await query(browseObjects, variables, auth);
+      assert.equal(first.errors, undefined, JSON.stringify(first.errors));
+      const page = first.data?.node.objects;
+      assert.ok(page);
+      assert.equal(page.totalCount, 2);
+      assert.deepEqual(page.edges, [
+        { node: { id: globalId("Resource", higher.resourceId) } },
+      ]);
+      assert.equal(page.pageInfo.hasNextPage, true);
+      assert.equal(typeof page.pageInfo.endCursor, "string");
+
+      const next = await query(
+        browseObjects,
+        { ...variables, after: page.pageInfo.endCursor },
+        auth,
+      );
+      assert.equal(next.errors, undefined, JSON.stringify(next.errors));
+      assert.equal(next.data?.node.objects.totalCount, 2);
+      assert.deepEqual(next.data?.node.objects.edges, [
+        { node: { id: globalId("Resource", lower.resourceId) } },
+      ]);
+      assert.equal(next.data?.node.objects.pageInfo.hasNextPage, false);
+
+      const wrongKind = await query(
+        browseObjects.replace("objects(", "activities("),
+        { ...variables, after: page.pageInfo.endCursor },
+        auth,
+      );
+      assert.match(
+        JSON.stringify(wrongKind.errors),
+        /Invalid instance resource cursor/u,
+      );
+    });
+  });
+
+  it("does not list or count an object in another instance the same viewer can open", async () => {
+    await withWriter(async ({ harness: { db }, account, auth, query }) => {
+      const other = await seedWorkspace(db);
+      await db.insert(schema.instanceMembers).values({
+        accountId: account.id,
+        instanceId: other,
+        accepted: created,
+        created,
+      });
+      const match = await receive(
+        db,
+        `${CAROL}/notes/only-a`,
+        [ACTOR_IRI],
+        "private",
+      );
+      await receipt(db, match.revisionId);
+
+      const inOwner = await query(
+        browseObjects,
+        { instance: instanceNodeId(localInstanceId), first: 10 },
+        auth,
+      );
+      assert.equal(inOwner.errors, undefined, JSON.stringify(inOwner.errors));
+      assert.equal(inOwner.data?.node.objects.totalCount, 1);
+      assert.deepEqual(inOwner.data?.node.objects.edges, [
+        { node: { id: globalId("Resource", match.resourceId) } },
+      ]);
+
+      const elsewhere = await query(
+        browseObjects,
+        { instance: instanceNodeId(other), first: 10 },
+        auth,
+      );
+      assert.equal(
+        elsewhere.errors,
+        undefined,
+        JSON.stringify(elsewhere.errors),
+      );
+      assert.deepEqual(elsewhere.data?.node.objects, {
+        totalCount: 0,
+        edges: [],
+        pageInfo: { endCursor: null, hasNextPage: false },
+      });
+    });
+  });
+});
+
 async function associatedResources(
   db: Database,
   instanceId: Uuid,
@@ -1690,22 +1869,6 @@ describe("Instance association for stored resources", () => {
       );
       assert.ok(collections.includes(featured.id));
       assert.deepEqual(await associatedResources(db, other, "collection"), []);
-    });
-  });
-
-  it("includes an object once even when several receipts carried it", async () => {
-    await withWriter(async ({ harness: { db } }) => {
-      const remote = await receive(
-        db,
-        `${CAROL}/notes/${uuidV7()}`,
-        [ACTOR_IRI],
-        "received twice",
-      );
-      await receipt(db, remote.revisionId);
-      await receipt(db, remote.revisionId);
-      assert.deepEqual(await associatedResources(db, localInstanceId), [
-        remote.resourceId,
-      ]);
     });
   });
 

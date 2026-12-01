@@ -18,16 +18,10 @@ import { createHash } from "node:crypto";
 
 import { type Uuid, validateUuid } from "@drfed/models/uuid";
 import { PothosValidationError } from "@pothos/core";
-import {
-  GraphQLIncludeDirective,
-  type GraphQLResolveInfo,
-  GraphQLSkipDirective,
-  Kind,
-  type SelectionSetNode,
-  getDirectiveValues,
-} from "graphql";
+import type { GraphQLResolveInfo } from "graphql";
 
 import builder, { type UserContext } from "./builder.ts";
+import { selectsTotalCount } from "./connection-count.ts";
 import { ResourceRevision } from "./revision.ts";
 import { fromGraphQLInput } from "./search-expression-transport.ts";
 import { toGraphQLInput } from "./search-expression-wire.ts";
@@ -106,47 +100,6 @@ interface SearchArguments {
   asOf: Temporal.Instant;
   first?: number | null | undefined;
   after?: string | null | undefined;
-}
-
-function selectsTotalCount(info: GraphQLResolveInfo): boolean {
-  const visited = new Set<string>();
-
-  function includesCount(set: SelectionSetNode | undefined): boolean {
-    return (
-      set?.selections.some((selection) => {
-        if (
-          getDirectiveValues(
-            GraphQLSkipDirective,
-            selection,
-            info.variableValues,
-          )?.if === true ||
-          getDirectiveValues(
-            GraphQLIncludeDirective,
-            selection,
-            info.variableValues,
-          )?.if === false
-        ) {
-          return false;
-        }
-        switch (selection.kind) {
-          case Kind.FIELD:
-            return selection.name.value === "totalCount";
-          case Kind.INLINE_FRAGMENT:
-            return includesCount(selection.selectionSet);
-          case Kind.FRAGMENT_SPREAD: {
-            const name = selection.name.value;
-            if (visited.has(name)) return false;
-            visited.add(name);
-            return includesCount(info.fragments[name]?.selectionSet);
-          }
-          default:
-            return false;
-        }
-      }) ?? false
-    );
-  }
-
-  return info.fieldNodes.some((node) => includesCount(node.selectionSet));
 }
 
 /**
