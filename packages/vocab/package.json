@@ -78,7 +78,9 @@
   },
   "devDependencies": {
     "@hyperjump/json-schema": "^1.18.1",
+    "@types/mdast": "^4.0.4",
     "@types/node": "catalog:",
+    "mdast-util-from-markdown": "^2.1.0",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "yaml": "^2.9.0"

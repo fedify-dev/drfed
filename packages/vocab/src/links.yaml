@@ -1,0 +1,32 @@
+# Links that the descriptions in properties.yaml share, keyed by link label.
+# A description links to a URL here by its label, as in [text][label],
+# [label][], or [label], and the build appends the definitions of the labels
+# it uses; see the "Known properties" section of README.md.  Every label must
+# be used.
+
+# Specifications that the Activity Vocabulary and ActivityPub cite
+
+Activity-Vocabulary: "https://www.w3.org/TR/activitystreams-vocabulary/"
+ActivityStreams: "https://www.w3.org/TR/activitystreams-core/"
+BCP47: "https://www.rfc-editor.org/info/bcp47"
+HTML5: "https://www.w3.org/TR/html5/"
+RFC5988: "https://www.rfc-editor.org/rfc/rfc5988"
+RFC6749: "https://www.rfc-editor.org/rfc/rfc6749"
+RFC6750: "https://www.rfc-editor.org/rfc/rfc6750"
+xmlschema11-2: "https://www.w3.org/TR/xmlschema11-2/"
+
+# Sections of ActivityPub
+
+ActivityPub outbox: "https://www.w3.org/TR/activitypub/#outbox"
+ActivityPub inbox: "https://www.w3.org/TR/activitypub/#inbox"
+ActivityPub followers: "https://www.w3.org/TR/activitypub/#followers"
+ActivityPub following: "https://www.w3.org/TR/activitypub/#following"
+ActivityPub liked: "https://www.w3.org/TR/activitypub/#liked"
+
+# Fediverse Enhancement Proposals
+
+FEP-044f: "https://codeberg.org/fediverse/fep/src/branch/main/fep/044f/fep-044f.md"
+FEP-2345: "https://codeberg.org/fediverse/fep/src/branch/main/fep/2345/fep-2345.md"
+FEP-5feb: "https://codeberg.org/fediverse/fep/src/branch/main/fep/5feb/fep-5feb.md"
+FEP-7aa9: "https://codeberg.org/fediverse/fep/src/branch/main/fep/7aa9/fep-7aa9.md"
+FEP-c16b: "https://codeberg.org/fediverse/fep/src/branch/main/fep/c16b/fep-c16b.md"

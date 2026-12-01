@@ -26,11 +26,13 @@ console.log(actor?.label.en); // "Actor"
 
 Each entry has a `label` and a `description` keyed by language tag, always
 with English text under `en`, and a `source` link to the property's
-definition.  `range` lists the types and datatypes the vocabulary declares, a
-value being one of them, and `multiple` says whether it allows more than one
-value; both are absent when the vocabulary does not say, and an absent
-`multiple` does not mean single-valued.  Terms that share a label but expand to
-different IRIs are separate entries.
+definition.  A `label` is plain text, and a `description` is [CommonMark]
+followed by the link reference definitions of the labels it uses, so that it
+renders on its own with any CommonMark renderer.  `range` lists the types and
+datatypes the vocabulary declares, a value being one of them, and `multiple`
+says whether it allows more than one value; both are absent when the vocabulary
+does not say, and an absent `multiple` does not mean single-valued.  Terms that
+share a label but expand to different IRIs are separate entries.
 
 The catalog is not a validation rule.  An unlisted IRI returns `undefined`,
 which only means there is no metadata for it, and a listed entry does not mean
@@ -52,7 +54,13 @@ To add an entry or change one, edit *src/properties.yaml*:
     not send; `range` does not tell a stated range from a suggested one.
  -  For a property the Activity Vocabulary or ActivityPub defines, keep the
     definition's text in `description` as it is written, including its
-    citations and errors.
+    citations and errors, and link its citations, such as `[BCP47]`, through
+    *src/links.yaml*.
+ -  Write `description` in CommonMark, and link only through a label of
+    *src/links.yaml*, as in `[5.2 Inbox][ActivityPub inbox]`,
+    `[ActivityPub inbox][]`, or `[BCP47]`.  Add a label there for a URL that
+    is not listed yet.  Escape a bracket that is not part of a link, as in
+    `\[sic\]`.
  -  Link `source` to the definition, or, when there is none, to the
     implementation's federation documentation or source.
 
@@ -60,9 +68,16 @@ The build validates the file against *src/properties.schema.yaml*
 and fails on duplicate keys, keys written as YAML aliases, keys that are not
 absolute IRIs, missing English text, text of whitespace alone, and languages
 not written as the language tags `parseLanguageTag()` gives, such as `fr_CA`
-for `fr-CA` or `en-US` for `en`.
-`@drfed/vocab/known-properties` contains the validated data only, not the YAML
-files or a YAML parser.
+for `fr-CA` or `en-US` for `en`.  It validates *src/links.yaml* against
+*src/links.schema.yaml*, and fails on two labels that CommonMark matches as
+one, such as `BCP47` and `bcp47`, a label that no description uses, and a
+description that links other than through a label of the list: with a label
+the list lacks, an unescaped bracket, an inline link, an autolink, or a link
+reference definition of its own.  `@drfed/vocab/known-properties` contains
+the validated data only, not the YAML files, a YAML parser, or a Markdown
+parser.
+
+[CommonMark]: https://commonmark.org/
 
 
 Language tags
@@ -109,7 +124,8 @@ version of Node.js may minimize a tag differently.
 Build tools
 -----------
 
-*tools/compile.mts* is the build's part: the `tsdown` plugin that validates
-*src/properties.yaml* against its schema and turns it into a module, and
-`compileCatalog()`, which does the validation.  *tools/* is not published, so
-the parsers it uses stay development dependencies.
+*tools/compile.mts* is the build's part: the `tsdown` plugin that compiles
+*src/properties.yaml* with *src/links.yaml* and their schemas into a module,
+and `compileCatalog()`, which does the compilation.  *tools/links.mts*
+resolves the link references of the descriptions.  *tools/* is not published,
+so the parsers it uses stay development dependencies.

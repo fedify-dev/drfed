@@ -1,4 +1,5 @@
 # Property metadata for the structured editors, keyed by absolute property IRI.
+# Descriptions are CommonMark that links through the labels of links.yaml.
 # The build validates this file against properties.schema.yaml; see the
 # "Known properties" section of README.md for the rules entries follow.
 
@@ -496,7 +497,7 @@
   description:
     en: >-
       A reference to an [ActivityStreams] OrderedCollection comprised of all the
-      messages received by the actor; see 5.2 Inbox.
+      messages received by the actor; see [5.2 Inbox][ActivityPub inbox].
   range:
     - "https://www.w3.org/ns/activitystreams#OrderedCollection"
   source: "https://www.w3.org/TR/activitypub/#inbox-property"
@@ -507,7 +508,7 @@
   description:
     en: >-
       An [ActivityStreams] OrderedCollection comprised of all the messages
-      produced by the actor; see 5.1 Outbox.
+      produced by the actor; see [5.1 Outbox][ActivityPub outbox].
   range:
     - "https://www.w3.org/ns/activitystreams#OrderedCollection"
   source: "https://www.w3.org/TR/activitypub/#outbox-property"
@@ -518,7 +519,7 @@
   description:
     en: >-
       A link to an [ActivityStreams] collection of the actors that this actor is
-      following; see 5.4 Following Collection
+      following; see [5.4 Following Collection][ActivityPub following]
   range:
     - "https://www.w3.org/ns/activitystreams#Collection"
     - "https://www.w3.org/ns/activitystreams#OrderedCollection"
@@ -530,7 +531,7 @@
   description:
     en: >-
       A link to an [ActivityStreams] collection of the actors that follow this
-      actor; see 5.3 Followers Collection.
+      actor; see [5.3 Followers Collection][ActivityPub followers].
   range:
     - "https://www.w3.org/ns/activitystreams#Collection"
     - "https://www.w3.org/ns/activitystreams#OrderedCollection"
@@ -542,7 +543,7 @@
   description:
     en: >-
       A link to an [ActivityStreams] collection of objects this actor has liked;
-      see 5.5 Liked Collection.
+      see [5.5 Liked Collection][ActivityPub liked].
   range:
     - "https://www.w3.org/ns/activitystreams#Collection"
     - "https://www.w3.org/ns/activitystreams#OrderedCollection"
@@ -1052,7 +1053,7 @@
   description:
     en: >-
       Mastodon: whether the actor consents to their public objects being indexed
-      for search, as FEP-5feb defines it. A missing value should be handled as
+      for search, as [FEP-5feb] defines it. A missing value should be handled as
       false.
   source: "https://codeberg.org/fediverse/fep/src/branch/main/fep/5feb/fep-5feb.md#specifying-search-indexing-consent-at-the-actor-level"
 
@@ -1082,7 +1083,7 @@
   description:
     en: >-
       Mastodon: the hostnames allowed to reference the actor using the
-      fediverse:creator meta property, as FEP-2345 defines it. A listed domain
+      fediverse:creator meta property, as [FEP-2345] defines it. A listed domain
       also permits references from its subdomains.
   multiple: true
   source: "https://codeberg.org/fediverse/fep/src/branch/main/fep/2345/fep-2345.md#fediverse-creator"
@@ -1198,8 +1199,8 @@
   description:
     en: >-
       Misskey: the URL of the object that this object quotes, sent alongside
-      _misskey_quote. FEP-044f lists it as an earlier representation of quote
-      posts and introduces quote in its place.
+      `_misskey_quote`. [FEP-044f] lists it as an earlier representation of
+      quote posts and introduces quote in its place.
   source: "https://codeberg.org/fediverse/fep/src/branch/main/fep/044f/fep-044f.md#compatibility-with-other-quote-implementations"
 
 # Extensions: https://gotosocial.org/ns#
@@ -1487,7 +1488,7 @@
     en: Free text
   description:
     en: >-
-      Misskey: in the _misskey_license of an Emoji, free-form text that
+      Misskey: in the `_misskey_license` of an Emoji, free-form text that
       describes how its author permits its use, or null if no explicit license
       is set.
   source: "https://misskey-hub.net/ns/#_misskey_license"
@@ -1520,7 +1521,7 @@
     en: >-
       Loops: a sub-policy of an actor's interactionPolicy that lists, under
       automaticApproval and manualApproval, who may add the actor to a starter
-      kit. It is not the FEP-7aa9 property of the same name.
+      kit. It is not the [FEP-7aa9] property of the same name.
   source: "https://github.com/joinloops/loops-server/blob/main/app/Models/Profile.php"
 
 "https://joinloops.org/ns#coauthors":
@@ -1872,8 +1873,8 @@
     en: >-
       Mastodon: the value of a profile field, given on a PropertyValue in the
       actor's attachment whose name is the field's label. The term is in the
-      http://schema.org# namespace that Mastodon defines, not the
-      http://schema.org/value term of schema.org.
+      `http://schema.org#` namespace that Mastodon defines, not the
+      `http://schema.org/value` term of schema.org.
   source: "https://docs.joinmastodon.org/spec/activitypub/#PropertyValue"
 
 # Extensions: http://fedibird.com/ns#
@@ -1883,9 +1884,9 @@
     en: Quote URI
   description:
     en: >-
-      Fedibird: the URI of the object that this object quotes. FEP-044f lists it
-      as an earlier representation of quote posts and introduces quote in its
-      place.
+      Fedibird: the URI of the object that this object quotes. [FEP-044f] lists
+      it as an earlier representation of quote posts and introduces quote in
+      its place.
   source: "https://codeberg.org/fediverse/fep/src/branch/main/fep/044f/fep-044f.md#compatibility-with-other-quote-implementations"
 
 # Extensions: http://purl.org/dc/terms/
@@ -2103,7 +2104,7 @@
     en: HTML MFM
   description:
     en: >-
-      FEP-c16b: a flag to indicate that the content is FEP-c16b compliant, so
+      FEP-c16b: a flag to indicate that the content is [FEP-c16b] compliant, so
       that its MFM functions need not be parsed again from the source.
   range:
     - "http://www.w3.org/2001/XMLSchema#boolean"

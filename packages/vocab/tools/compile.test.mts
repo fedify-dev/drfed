@@ -20,6 +20,7 @@ import { sep } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import type { KnownProperties } from "../src/known-properties.ts";
 import {
   CatalogError,
   compileCatalog,
@@ -39,6 +40,15 @@ const readSibling = (name: string): Promise<string> =>
   readFile(siblingPath(name), "utf-8");
 
 const schemaText = await readSibling("properties.schema.yaml");
+const linksSchemaText = await readSibling("links.schema.yaml");
+
+const compile = (catalog: string, links = "{}\n"): Promise<KnownProperties> =>
+  compileCatalog({
+    catalog,
+    schema: schemaText,
+    links,
+    linksSchema: linksSchemaText,
+  });
 
 const entry = (key: string, body: string): string =>
   `${JSON.stringify(key)}:\n${body
@@ -60,25 +70,22 @@ source: "${SOURCE}"
 `;
 
 const rejects = (catalogText: string, pattern: RegExp): Promise<void> =>
-  assert.rejects(compileCatalog(catalogText, schemaText), {
+  assert.rejects(compile(catalogText), {
     name: CatalogError.name,
     message: pattern,
   });
 
 describe("compileCatalog()", () => {
   it("accepts the repository's catalog", async () => {
-    const catalog = await compileCatalog(
+    const catalog = await compile(
       await readSibling("properties.yaml"),
-      schemaText,
+      await readSibling("links.yaml"),
     );
     assert.ok(catalog[`${AS}actor`]);
   });
 
   it("accepts a minimal entry and keeps its fields", async () => {
-    const catalog = await compileCatalog(
-      entry(`${AS}actor`, ACTOR_BODY),
-      schemaText,
-    );
+    const catalog = await compile(entry(`${AS}actor`, ACTOR_BODY));
     assert.deepEqual(catalog[`${AS}actor`]?.range, [
       `${AS}Object`,
       `${AS}Link`,
@@ -94,10 +101,9 @@ description:
   en: The interaction policy.
 source: "https://example.com/docs"
 `;
-    const catalog = await compileCatalog(
+    const catalog = await compile(
       entry(`${GTS}interactionPolicy`, body) +
         entry(`${LOOPS}interactionPolicy`, body),
-      schemaText,
     );
     assert.deepEqual(Object.keys(catalog), [
       `${GTS}interactionPolicy`,
@@ -172,12 +178,11 @@ source: "https://example.com/docs"
   });
 
   it("keeps text with whitespace between its words", async () => {
-    const catalog = await compileCatalog(
+    const catalog = await compile(
       entry(
         `${AS}actor`,
         ACTOR_BODY.replace("  en: Actor", '  en: "Actor  name"'),
       ),
-      schemaText,
     );
     assert.equal(catalog[`${AS}actor`]?.label.en, "Actor  name");
   });
@@ -230,12 +235,11 @@ source: "https://example.com/docs"
   it("accepts minimized language tags", async () => {
     const tags = ["fr-CA", "zh-TW", "de-CH-1996", "pt-PT", "es-419", "ko"];
     const labels = tags.map((tag) => `  ${tag}: Actor`).join("\n");
-    const catalog = await compileCatalog(
+    const catalog = await compile(
       entry(
         `${AS}actor`,
         ACTOR_BODY.replace("  en: Actor", `  en: Actor\n${labels}`),
       ),
-      schemaText,
     );
     assert.deepEqual(Object.keys(catalog[`${AS}actor`]?.label ?? {}), [
       "en",
@@ -288,12 +292,145 @@ source: "https://example.com/docs"
     rejects(`"${AS}actor": [\n`, /properties\.yaml/u));
 });
 
+const ACTOR_DESCRIPTION =
+  "  en: Identifies one or more entities that performed the activity.";
+
+const LINKS = `
+BCP47: "https://www.rfc-editor.org/info/bcp47"
+ActivityPub inbox: "https://www.w3.org/TR/activitypub/#inbox"
+`;
+
+const described = (...texts: readonly string[]): string =>
+  texts
+    .map((text, index) =>
+      entry(
+        `${AS}actor${index}`,
+        ACTOR_BODY.replace(ACTOR_DESCRIPTION, `  en: ${JSON.stringify(text)}`),
+      ),
+    )
+    .join("");
+
+const descriptionOf = (catalog: KnownProperties, index = 0): string =>
+  catalog[`${AS}actor${index}`]?.description.en ?? "";
+
+const rejectsLinks = (
+  catalogText: string,
+  links: string,
+  pattern: RegExp,
+): Promise<void> =>
+  assert.rejects(compile(catalogText, links), {
+    name: CatalogError.name,
+    message: pattern,
+  });
+
+describe("compileCatalog() with links.yaml", () => {
+  it("appends the definitions of the labels a description uses", async () => {
+    const catalog = await compile(
+      described(
+        "A [BCP47] tag; see [5.2 Inbox][ActivityPub inbox] and [bcp47][].",
+      ),
+      LINKS,
+    );
+    assert.equal(
+      descriptionOf(catalog),
+      "A [BCP47] tag; see [5.2 Inbox][ActivityPub inbox] and [bcp47][].\n\n" +
+        "[BCP47]: <https://www.rfc-editor.org/info/bcp47>\n" +
+        "[ActivityPub inbox]: <https://www.w3.org/TR/activitypub/#inbox>",
+    );
+  });
+
+  it("matches labels as CommonMark does", async () => {
+    const catalog = await compile(
+      described("See [the inbox][activitypub  INBOX].", "A [BCP47] tag."),
+      LINKS,
+    );
+    assert.match(descriptionOf(catalog), /^\[ActivityPub inbox\]: </mu);
+    assert.doesNotMatch(descriptionOf(catalog), /BCP47/u);
+  });
+
+  it("leaves a description without references as it is", async () => {
+    const catalog = await compile(
+      described(
+        "Written as `[sic]` or \\[sic\\].",
+        "[BCP47] and [ActivityPub inbox]",
+      ),
+      LINKS,
+    );
+    assert.equal(descriptionOf(catalog), "Written as `[sic]` or \\[sic\\].");
+  });
+
+  it("rejects a label that links.yaml does not list", () =>
+    rejectsLinks(
+      described("Defined by [RFC9999].", "[BCP47] and [ActivityPub inbox]"),
+      LINKS,
+      /actor0 > description > en: has a label links\.yaml does not list, or a bracket to escape: Defined by \[RFC9999\]\.$/mu,
+    ));
+
+  it("rejects a full reference to a label that links.yaml does not list", () =>
+    rejectsLinks(
+      described("See [the spec][RFC9999].", "[BCP47] and [ActivityPub inbox]"),
+      LINKS,
+      /actor0 > description > en: has a label links\.yaml does not list/u,
+    ));
+
+  it("rejects an inline link and an autolink", () =>
+    rejectsLinks(
+      described(
+        "See [the spec](https://example.com/spec) or <https://example.com/>.",
+        "[BCP47] and [ActivityPub inbox]",
+      ),
+      LINKS,
+      new RegExp(
+        [
+          "actor0 > description > en: links to https://example\\.com/spec instead",
+          "actor0 > description > en: links to https://example\\.com/ instead",
+        ].join(".*\n.*"),
+        "mu",
+      ),
+    ));
+
+  it("rejects a definition in a description", () =>
+    rejectsLinks(
+      described(
+        "See [spec].\n\n[spec]: https://example.com/spec",
+        "[BCP47] and [ActivityPub inbox]",
+      ),
+      LINKS,
+      /actor0 > description > en: defines the label \[spec\] itself/u,
+    ));
+
+  it("rejects a label that no description uses", () =>
+    rejectsLinks(
+      described("A [BCP47] tag."),
+      LINKS,
+      /^ {2}- ActivityPub inbox: no description uses it$/mu,
+    ));
+
+  it("rejects labels that CommonMark matches as one", () =>
+    rejectsLinks(
+      described("A [BCP47] tag."),
+      `${LINKS}bcp47: "https://www.rfc-editor.org/info/bcp47"\n`,
+      /bcp47: the same label as BCP47/u,
+    ));
+
+  it("rejects a link that is not a URI", () =>
+    rejectsLinks(
+      described("A [BCP47] tag."),
+      'BCP47: "bcp47"\n',
+      /links\.yaml does not match its schema:\n.*BCP47: format/u,
+    ));
+
+  it("rejects a label with a bracket", () =>
+    rejectsLinks(
+      described("A [BCP47] tag."),
+      '"BCP[47]": "https://www.rfc-editor.org/info/bcp47"\n',
+      /links\.yaml does not match its schema/u,
+    ));
+});
+
 describe("renderCatalogModule()", () => {
   it("exports the data as an object literal", async () => {
-    const catalog = await compileCatalog(
-      entry(`${AS}actor`, ACTOR_BODY),
-      schemaText,
-    );
+    const catalog = await compile(entry(`${AS}actor`, ACTOR_BODY));
     const source = renderCatalogModule(catalog);
     assert.match(source, /^export default \{/u);
     assert.doesNotMatch(source, /\bimport\b/u);
@@ -329,13 +466,15 @@ describe("knownPropertiesPlugin()", () => {
     assert.deepEqual(watchFiles, []);
   });
 
-  it("loads the catalog as a module and watches it with its schema", async () => {
+  it("loads the catalog as a module and watches it with its sources", async () => {
     const { result, watchFiles } = await load(siblingPath("properties.yaml"));
     assert.equal(typeof result, "string");
     assert.match(String(result), /^export default \{/u);
     assert.deepEqual(watchFiles, [
       siblingPath("properties.yaml"),
       siblingPath("properties.schema.yaml"),
+      siblingPath("links.yaml"),
+      siblingPath("links.schema.yaml"),
     ]);
   });
 

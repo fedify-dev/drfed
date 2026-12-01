@@ -36,7 +36,11 @@ export interface LocalizedText extends KnownLocalizedText {
 export interface KnownProperty {
   /** A short human-readable name for the property. */
   readonly label: LocalizedText;
-  /** What the property means. */
+  /**
+   * What the property means, in CommonMark.  Each text is followed by the
+   * link reference definitions of the labels it uses, so that it renders on
+   * its own with any CommonMark renderer.
+   */
   readonly description: LocalizedText;
   /**
    * The absolute IRIs of the types and datatypes the vocabulary declares or

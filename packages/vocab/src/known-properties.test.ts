@@ -48,6 +48,17 @@ describe("knownProperties", () => {
     );
   });
 
+  it("follows a description with the definitions of its labels", () => {
+    const hreflang = knownProperties[`${AS}hreflang`];
+    assert.ok(hreflang);
+    assert.equal(
+      hreflang.description.en,
+      "Hints as to the language used by the target resource. Value MUST be " +
+        "a [BCP47] Language-Tag.\n\n" +
+        "[BCP47]: <https://www.rfc-editor.org/info/bcp47>",
+    );
+  });
+
   it("returns undefined for an unlisted IRI", () => {
     assert.equal(knownProperties["https://example.com/ns#unlisted"], undefined);
     assert.equal(knownProperties["actor"], undefined);
