@@ -24,8 +24,10 @@ import { eq } from "drizzle-orm/sql/expressions";
 import builder, { type DrFedObjectRef } from "./builder.ts";
 import {
   InstanceResourceConnection,
+  resolveInstanceResource,
   resolveInstanceResources,
 } from "./instance-resources.ts";
+import { Resource } from "./resource.ts";
 import { ObjectSearchConnection, resolveObjectSearch } from "./search-entry.ts";
 import { SearchExpressionInput } from "./search-expression-transport.ts";
 
@@ -117,6 +119,16 @@ const LocalInstanceRef = builder.drizzleNode("localInstances", {
       description: "The expire date of the instance.",
     }),
     maxActors: t.exposeInt("maxActors"),
+    resource: t.field({
+      type: Resource,
+      nullable: true,
+      description:
+        "A readable resource associated with this instance, or null if it is unknown, unreadable, or outside this instance.",
+      select: { columns: { id: true } },
+      args: { id: t.arg.globalID({ for: Resource, required: true }) },
+      resolve: (instance, { id }, ctx) =>
+        resolveInstanceResource(ctx, instance.id, id.id),
+    }),
     ...Object.fromEntries(
       (
         [
