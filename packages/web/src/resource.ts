@@ -84,6 +84,23 @@ export const resourceHref = (id: string, sequence?: number): string =>
     ? `/resource/${encodeURIComponent(id)}`
     : `/resource/${encodeURIComponent(id)}?revision=${sequence}`;
 
+/**
+ * Builds an instance-scoped resource URL, keeping the list view for return.
+ * @returns The path and search string.
+ */
+export function instanceResourceHref(
+  slug: string,
+  id: string,
+  view?: string,
+  sequence?: number,
+): string {
+  const params = new URLSearchParams();
+  if (view !== undefined) params.set("view", view);
+  if (sequence !== undefined) params.set("revision", String(sequence));
+  const search = params.toString();
+  return `/instance/${encodeURIComponent(slug)}/resource/${encodeURIComponent(id)}${search === "" ? "" : `?${search}`}`;
+}
+
 /** A revision as the timeline places it. */
 export interface TimelineRevision {
   readonly sequence: number;

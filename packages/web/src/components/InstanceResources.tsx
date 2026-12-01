@@ -14,9 +14,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import { A } from "@solidjs/router";
 import { graphql } from "relay-runtime";
 import { ErrorBoundary, For, Show, Suspense, createSignal } from "solid-js";
 import { createLazyLoadQuery, createPaginationFragment } from "solid-relay";
+
+import { instanceResourceHref } from "~/resource.ts";
 
 import type { InstanceResourcesActivities_instance$key } from "./__generated__/InstanceResourcesActivities_instance.graphql.ts";
 import type { InstanceResourcesCollections_instance$key } from "./__generated__/InstanceResourcesCollections_instance.graphql.ts";
@@ -37,7 +40,11 @@ export function resourceView(value: unknown): ResourceView {
 const pageSize = 20;
 
 /** @returns The selected resource list, with its own loading and error states. */
-export function InstanceResources(props: { id: string; view: ResourceView }) {
+export function InstanceResources(props: {
+  id: string;
+  slug: string;
+  view: ResourceView;
+}) {
   const [fetchKey, setFetchKey] = createSignal(0);
   return (
     <ErrorBoundary
@@ -62,6 +69,7 @@ export function InstanceResources(props: { id: string; view: ResourceView }) {
       >
         <SelectedResources
           id={props.id}
+          slug={props.slug}
           view={props.view}
           fetchKey={fetchKey()}
         />
@@ -72,6 +80,7 @@ export function InstanceResources(props: { id: string; view: ResourceView }) {
 
 function SelectedResources(props: {
   id: string;
+  slug: string;
   view: ResourceView;
   fetchKey: number;
 }) {
@@ -114,13 +123,13 @@ function SelectedResources(props: {
       {(instance) => (
         <>
           <Show when={instance().activitiesView}>
-            {(view) => <Activities instance={view()} />}
+            {(view) => <Activities instance={view()} slug={props.slug} />}
           </Show>
           <Show when={instance().objectsView}>
-            {(view) => <Objects instance={view()} />}
+            {(view) => <Objects instance={view()} slug={props.slug} />}
           </Show>
           <Show when={instance().collectionsView}>
-            {(view) => <Collections instance={view()} />}
+            {(view) => <Collections instance={view()} slug={props.slug} />}
           </Show>
         </>
       )}
@@ -130,6 +139,7 @@ function SelectedResources(props: {
 
 function Activities(props: {
   instance: InstanceResourcesActivities_instance$key;
+  slug: string;
 }) {
   const page = createPaginationFragment(
     graphql`
@@ -156,13 +166,17 @@ function Activities(props: {
   return (
     <ResourceRows
       view="activities"
+      slug={props.slug}
       page={page}
       edges={page()?.activities.edges ?? []}
     />
   );
 }
 
-function Objects(props: { instance: InstanceResourcesObjects_instance$key }) {
+function Objects(props: {
+  instance: InstanceResourcesObjects_instance$key;
+  slug: string;
+}) {
   const page = createPaginationFragment(
     graphql`
       fragment InstanceResourcesObjects_instance on LocalInstance
@@ -188,6 +202,7 @@ function Objects(props: { instance: InstanceResourcesObjects_instance$key }) {
   return (
     <ResourceRows
       view="objects"
+      slug={props.slug}
       page={page}
       edges={page()?.objects.edges ?? []}
     />
@@ -196,6 +211,7 @@ function Objects(props: { instance: InstanceResourcesObjects_instance$key }) {
 
 function Collections(props: {
   instance: InstanceResourcesCollections_instance$key;
+  slug: string;
 }) {
   const page = createPaginationFragment(
     graphql`
@@ -222,6 +238,7 @@ function Collections(props: {
   return (
     <ResourceRows
       view="collections"
+      slug={props.slug}
       page={page}
       edges={page()?.collections.edges ?? []}
     />
@@ -229,8 +246,9 @@ function Collections(props: {
 }
 
 function ResourceRows(props: {
+  slug: string;
   view: ResourceView;
-  edges: readonly { node: { iri: string } }[];
+  edges: readonly { node: { id: string; iri: string } }[];
   page: {
     hasNext: boolean;
     isLoadingNext: boolean;
@@ -257,7 +275,15 @@ function ResourceRows(props: {
         fallback={<p>No {props.view} yet.</p>}
       >
         <ul class={styles.resourceList}>
-          <For each={props.edges}>{({ node }) => <li>{node.iri}</li>}</For>
+          <For each={props.edges}>
+            {({ node }) => (
+              <li>
+                <A href={instanceResourceHref(props.slug, node.id, props.view)}>
+                  {node.iri}
+                </A>
+              </li>
+            )}
+          </For>
         </ul>
       </Show>
       <Show when={failed()}>

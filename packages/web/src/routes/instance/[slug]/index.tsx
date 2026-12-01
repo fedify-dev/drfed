@@ -50,6 +50,7 @@ const instanceDetailQuery = graphql`
   query InstanceDetailQuery($slug: String!) {
     localInstanceBySlug(slug: $slug) @catch(to: RESULT) {
       id
+      slug
       instance {
         ...ActivityLogTimeline_instance
         id
@@ -255,10 +256,16 @@ function InstanceDetail(props: { slug: string | undefined }) {
                 )}
               </For>
             </fieldset>
-            <Show when={local()?.id} keyed>
-              {(id) => (
+            <Show when={local()} keyed>
+              {(workspace) => (
                 <Show when={activeView()} keyed>
-                  {(view) => <InstanceResources id={id} view={view} />}
+                  {(view) => (
+                    <InstanceResources
+                      id={workspace.id}
+                      slug={workspace.slug}
+                      view={view}
+                    />
+                  )}
                 </Show>
               )}
             </Show>
