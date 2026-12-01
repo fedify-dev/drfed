@@ -26,8 +26,10 @@ import {
   Match,
   Show,
   Switch,
+  createEffect,
   createMemo,
   createSignal,
+  useContext,
 } from "solid-js";
 import { createFragment } from "solid-relay";
 
@@ -52,6 +54,7 @@ import type {
 import type { ResourceDocumentRelation_relation$key } from "./__generated__/ResourceDocumentRelation_relation.graphql.ts";
 import { ActivityLogSource } from "./ActivityLogSource.tsx";
 import { CopyButton } from "./CopyButton.tsx";
+import { InstanceResourceLinkScope } from "./InstanceResourceLinks.tsx";
 
 import styles from "~/styles/resource.module.css";
 
@@ -194,9 +197,48 @@ function PropertyGroups<T extends { readonly property: string }>(props: {
  * @returns The IRI.
  */
 function IriText(props: { iri: string; resourceId: string | undefined }) {
+  const scope = useContext(InstanceResourceLinkScope);
+  createEffect(() => {
+    if (props.resourceId !== undefined) scope?.register(props.resourceId);
+  });
+  const href = createMemo(() => {
+    if (scope === undefined && props.resourceId !== undefined) {
+      return resourceHref(props.resourceId);
+    }
+    return props.resourceId === undefined
+      ? undefined
+      : scope?.href(props.resourceId);
+  });
   return (
-    <Show when={props.resourceId} fallback={<span>{props.iri}</span>}>
-      {(id) => <A href={resourceHref(id())}>{props.iri}</A>}
+    <Show
+      when={href()}
+      fallback={
+        scope === undefined ? (
+          <span>{props.iri}</span>
+        ) : (
+          <ExternalIri iri={props.iri} />
+        )
+      }
+    >
+      {(link) => <A href={link()}>{props.iri}</A>}
+    </Show>
+  );
+}
+
+function ExternalIri(props: { iri: string }) {
+  const href = () => {
+    const url = URL.parse(props.iri);
+    return url?.protocol === "http:" || url?.protocol === "https:"
+      ? url.href
+      : undefined;
+  };
+  return (
+    <Show when={href()} fallback={<span>{props.iri}</span>}>
+      {(url) => (
+        <a href={url()} target="_blank" rel="noopener noreferrer">
+          {props.iri}
+        </a>
+      )}
     </Show>
   );
 }
@@ -214,7 +256,7 @@ function SourceLabels(props: {
         readonly status: string | null | undefined;
         readonly revision: {
           readonly sequence: number;
-          readonly resource: { readonly id: string };
+          readonly resource: { readonly id: string; readonly iri: string };
         };
       }
     | null
@@ -222,6 +264,13 @@ function SourceLabels(props: {
   /** Whether the viewer may read a revision it could have come from. */
   expected: boolean;
 }) {
+  const scope = useContext(InstanceResourceLinkScope);
+  createEffect(() => {
+    const id = props.source?.revision.resource.id;
+    if (id !== undefined) scope?.register(id);
+  });
+  const href = (id: string, sequence?: number) =>
+    scope === undefined ? resourceHref(id, sequence) : scope.href(id, sequence);
   return (
     <Show
       when={props.source}
@@ -242,22 +291,30 @@ function SourceLabels(props: {
           >
             {(label) => <span class={styles.pill}>{label()}</span>}
           </Show>
-          <A
-            class={styles.sourceLink}
-            href={resourceHref(
+          <Show
+            when={href(
               source().revision.resource.id,
               source().revision.sequence,
             )}
+            fallback={<ExternalIri iri={source().revision.resource.iri} />}
           >
-            {WORDING.sourceLink(source().revision.sequence)}
-          </A>
-          <Show when={source().status === "superseded"}>
-            <A
-              class={styles.sourceLink}
-              href={resourceHref(source().revision.resource.id)}
-            >
-              {WORDING.currentLink}
-            </A>
+            {(link) => (
+              <A class={styles.sourceLink} href={link()}>
+                {WORDING.sourceLink(source().revision.sequence)}
+              </A>
+            )}
+          </Show>
+          <Show
+            when={
+              source().status === "superseded" &&
+              href(source().revision.resource.id)
+            }
+          >
+            {(link) => (
+              <A class={styles.sourceLink} href={link()}>
+                {WORDING.currentLink}
+              </A>
+            )}
           </Show>
         </span>
       )}
@@ -273,6 +330,7 @@ function SourceLabels(props: {
 function RelationLine(props: {
   $relation: ResourceDocumentRelation_relation$key;
 }) {
+  const scope = useContext(InstanceResourceLinkScope);
   const data = createFragment(
     graphql`
       fragment ResourceDocumentRelation_relation on DocumentRelation
@@ -300,7 +358,16 @@ function RelationLine(props: {
             </Match>
             <Match when={relation().representation === "link"}>
               <span class={styles.pill}>Link</span>
-              <span class={styles.iri}>{relation().iri}</span>
+              <span class={styles.iri}>
+                <Show
+                  when={scope !== undefined && relation().iri}
+                  fallback={relation().iri}
+                >
+                  {(iri) => (
+                    <IriText iri={iri()} resourceId={relation().resource?.id} />
+                  )}
+                </Show>
+              </span>
             </Match>
             <Match when>
               <span class={styles.pill}>Reference</span>
@@ -455,6 +522,7 @@ function NodeView<T extends LevelRelation>(props: {
             sequence
             resource {
               id
+              iri
             }
           }
         }

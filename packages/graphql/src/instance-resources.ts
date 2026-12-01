@@ -20,7 +20,7 @@ import { type Resource as ResourceRow, resources } from "@drfed/models/schema";
 import { type Uuid, validateUuid } from "@drfed/models/uuid";
 import type { AbsoluteIri } from "@drfed/search-query";
 import { PothosValidationError } from "@pothos/core";
-import { type SQL, and, count, desc, eq, sql } from "drizzle-orm";
+import { type SQL, and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { GraphQLResolveInfo } from "graphql";
 
 import builder, { type UserContext } from "./builder.ts";
@@ -93,6 +93,30 @@ async function findInstanceResource(
     .where(and(key, instanceResourceScope(ctx, instanceId)))
     .limit(1);
   return resource ?? null;
+}
+
+/** @returns The requested resources that pass the same scope as detail reads. */
+export async function resolveInstanceResourcesByIds(
+  ctx: UserContext,
+  instanceId: Uuid,
+  ids: readonly string[],
+): Promise<ResourceRow[]> {
+  if (ids.length > 100) {
+    throw new PothosValidationError(
+      "At most 100 resource IDs can be checked at once.",
+    );
+  }
+  const validIds = ids.filter(validateUuid);
+  if (validIds.length === 0) return [];
+  return await ctx.db
+    .select()
+    .from(resources)
+    .where(
+      and(
+        inArray(resources.id, validIds),
+        instanceResourceScope(ctx, instanceId),
+      ),
+    );
 }
 
 const cursorTime =
