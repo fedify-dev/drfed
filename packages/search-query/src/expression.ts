@@ -132,12 +132,27 @@ export type Expression =
     }
   | { readonly kind: "not"; readonly operand: Expression };
 
-declare const checkedExpression: unique symbol;
+const checkedConstruction = Symbol("CheckedExpression construction");
 
 /** An immutable, bounded search tree ready to compile, not a wire type. */
-export type CheckedExpression = Expression & {
-  readonly [checkedExpression]: true;
-};
+// oxlint-disable-next-line max-classes-per-file -- Both checked value types belong to the expression contract.
+class CheckedExpression {
+  readonly #tree: Expression;
+
+  constructor(tree: Expression, token: typeof checkedConstruction) {
+    if (token !== checkedConstruction) {
+      throw new TypeError("Use checkExpression");
+    }
+    this.#tree = tree;
+    Object.freeze(this);
+  }
+
+  get tree(): Expression {
+    return this.#tree;
+  }
+}
+
+export type { CheckedExpression };
 
 export const maxExpressionDepth = 32;
 export const maxExpressionBudget = 4096;
@@ -168,34 +183,37 @@ export function checkExpression(expression: Expression): CheckResult {
   }
 
   function snapshotLiteral(value: Literal): Literal | undefined {
+    const { kind, value: payload } = value;
     // oxlint-disable-next-line default-case -- Keep the literal walk exhaustive.
-    switch (value.kind) {
+    switch (kind) {
       case "string":
-        if (value.value.includes("\0") || !value.value.isWellFormed()) {
+        if (payload.includes("\0") || !payload.isWellFormed()) {
           error = "Search text cannot contain NUL or unpaired surrogates";
           return undefined;
         }
-        return spendText(value.value)
-          ? Object.freeze({ kind: value.kind, value: value.value })
+        return spendText(payload)
+          ? Object.freeze({ kind, value: payload })
           : undefined;
       case "iri":
-        return spendText(value.value.value)
-          ? Object.freeze({ kind: value.kind, value: value.value })
+        return spendText(payload.value)
+          ? Object.freeze({ kind, value: payload })
           : undefined;
       case "time": {
-        const instant = Object.freeze(Temporal.Instant.from(value.value));
+        const instant = Object.freeze(Temporal.Instant.from(payload));
         return spendText(instant.toString())
-          ? Object.freeze({ kind: value.kind, value: instant })
+          ? Object.freeze({ kind, value: instant })
           : undefined;
       }
     }
   }
 
   function snapshotComparison(node: Comparison): Comparison | undefined {
+    const segments: AbsoluteIri[] = [];
     for (const iri of node.path) {
       if (!spend(1) || !spendText(iri.value)) return undefined;
+      segments.push(iri);
     }
-    const path = createPropertyPath(node.path);
+    const path = createPropertyPath(segments);
     if (path === undefined) {
       error = "Search property path cannot be empty";
       return undefined;
@@ -257,5 +275,8 @@ export function checkExpression(expression: Expression): CheckResult {
   const checked = snapshot(expression, 1);
   return checked === undefined
     ? { ok: false, error }
-    : { ok: true, expression: checked as CheckedExpression };
+    : {
+        ok: true,
+        expression: new CheckedExpression(checked, checkedConstruction),
+      };
 }

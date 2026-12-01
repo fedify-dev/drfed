@@ -192,8 +192,7 @@ const completeQuery = sequenceOf([
   endOfInput,
 ]).map(([, result]) => result);
 
-/** Parses a complete query with bounded input, syntax nesting, and AST depth. */
-export const queryParser: Parser<CheckedExpression> = new Parser((state) => {
+const checkedQuery = new Parser<CheckedExpression>((state) => {
   if (state.isError) return state;
   if (state.dataView.byteLength > maxQueryBytes) {
     return updateError(
@@ -218,3 +217,28 @@ export const queryParser: Parser<CheckedExpression> = new Parser((state) => {
     ? updateResult(result, checked.expression)
     : updateError({ ...state, index: result.index }, checked.error);
 });
+
+/** Parses a complete query with bounded input, syntax nesting, and AST depth. */
+export const queryParser = {
+  run(text: string): ReturnType<Parser<CheckedExpression>["run"]> {
+    // Arcsecond encodes strings as UTF-8 before invoking its parser callbacks.
+    // Reject invalid UTF-16 before that encoding can replace it with U+FFFD.
+    if (text.length > maxQueryBytes) {
+      return {
+        isError: true,
+        error: `Search query exceeds ${maxQueryBytes} UTF-8 bytes`,
+        index: 0,
+        data: null,
+      };
+    }
+    if (!text.isWellFormed()) {
+      return {
+        isError: true,
+        error: "Search query cannot contain unpaired surrogates",
+        index: 0,
+        data: null,
+      };
+    }
+    return checkedQuery.run(text);
+  },
+};

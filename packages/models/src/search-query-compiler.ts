@@ -71,7 +71,7 @@ const stringValue = sql`jsonb_typeof(found.node -> '@value') = 'string'
  * authorize access or select which revision to search.
  * @returns A predicate that matches if any value at the exact path is equal.
  */
-export function compileStringOrIriEquality(
+function compileStringOrIriEquality(
   expression: Extract<Comparison, { operator: "eq" }> & {
     value: StringLiteral | IriLiteral;
   },
@@ -90,7 +90,7 @@ export function compileStringOrIriEquality(
  * Compiles a case-insensitive literal substring comparison.
  * @returns A predicate that matches any string at the exact path.
  */
-export function compileSubstring(
+function compileSubstring(
   expression: Extract<Comparison, { operator: "contains" }>,
   document: SQLWrapper,
 ): SQL {
@@ -179,7 +179,7 @@ export function compileExpression(
   expression: CheckedExpression,
   document: SQLWrapper,
 ): SQL {
-  return compileNode(expression, document);
+  return compileNode(expression.tree, document);
 }
 
 function compileNode(expression: Expression, document: SQLWrapper): SQL {

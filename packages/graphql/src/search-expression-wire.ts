@@ -99,5 +99,5 @@ function encode(node: Expression): SearchExpressionWire {
 export function toGraphQLInput(
   expression: CheckedExpression,
 ): SearchExpressionWire {
-  return encode(expression);
+  return encode(expression.tree);
 }

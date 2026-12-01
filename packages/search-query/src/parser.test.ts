@@ -19,8 +19,6 @@ import { describe, it } from "node:test";
 
 import {
   AbsoluteIri,
-  type CheckedExpression,
-  type Expression,
   comparison,
   propertyPath,
   queryParser,
@@ -189,27 +187,10 @@ describe("queryParser", () => {
   });
   const [ada, grace, lin] = ["Ada", "Grace", "Lin"].map(query);
 
-  it("returns a checked tree instead of a raw expression", () => {
-    const result = queryParser.run(`${ada} AND NOT ${grace}`);
-    if (result.isError) assert.fail(result.error);
-    const checked: CheckedExpression = result.result;
-    const unchecked: Expression = {
-      kind: "comparison",
-      path: [propertyIri],
-      operator: "eq",
-      value: { kind: "string", value: "Ada" },
-    };
-    // @ts-expect-error A hand-built expression is not checked.
-    const unparsed: CheckedExpression = unchecked;
-    assert.notDeepEqual(checked, unparsed);
-    assert.ok(checked.kind === "and" && checked.left.kind === "comparison");
-    assert.ok(checked.right.kind === "not");
-  });
-
   it("binds NOT tighter than AND and AND tighter than OR", () => {
     const result = queryParser.run(` ${ada} oR nOt ${grace} aNd ${lin} `);
     if (result.isError) assert.fail(result.error);
-    assert.deepEqual(result.result, {
+    assert.deepEqual(result.result.tree, {
       kind: "or",
       left: node("Ada"),
       right: {
@@ -223,7 +204,7 @@ describe("queryParser", () => {
   it("groups parenthesized expressions without adding nodes", () => {
     const result = queryParser.run(`NOT (${ada} OR (${grace}))`);
     if (result.isError) assert.fail(result.error);
-    assert.deepEqual(result.result, {
+    assert.deepEqual(result.result.tree, {
       kind: "not",
       operand: { kind: "or", left: node("Ada"), right: node("Grace") },
     });
@@ -238,7 +219,7 @@ describe("queryParser", () => {
         `${ada} ${operator} ${grace} ${operator} ${lin}`,
       );
       if (result.isError) assert.fail(result.error);
-      assert.deepEqual(result.result, {
+      assert.deepEqual(result.result.tree, {
         kind,
         left: { kind, left: node("Ada"), right: node("Grace") },
         right: node("Lin"),
@@ -266,7 +247,7 @@ describe("queryParser", () => {
     const input = String.raw`.<${property}> = "say \"NOT AND OR\"\\path\n\uD55C"`;
     const result = queryParser.run(input);
     if (result.isError) assert.fail(result.error);
-    assert.deepEqual(result.result, node('say "NOT AND OR"\\path\n한'));
+    assert.deepEqual(result.result.tree, node('say "NOT AND OR"\\path\n한'));
   });
 
   it("rejects non-JSON string forms and escapes", () => {
@@ -289,6 +270,24 @@ describe("queryParser", () => {
       assert.equal(result.isError, true, input);
       if (result.isError) assert.match(result.error, /absolute IRI/iu);
     }
+  });
+
+  it("rejects raw and escaped unpaired surrogates without rejecting U+FFFD", () => {
+    for (const input of [
+      `.<urn:\ud800> = "Ada"`,
+      `.<${property}> = "\ud800"`,
+      String.raw`.<${property}> = "\ud800"`,
+    ]) {
+      const result = queryParser.run(input);
+      if (!result.isError) assert.fail("Expected an unpaired surrogate error");
+      assert.match(result.error, /unpaired surrogates/u);
+    }
+    const replacement = queryParser.run('.<urn:\ufffd> = "\ufffd"');
+    if (replacement.isError) assert.fail(replacement.error);
+    const { tree } = replacement.result;
+    assert.equal(tree.kind, "comparison");
+    assert.equal(tree.path[0].value, "urn:\ufffd");
+    assert.deepEqual(tree.value, { kind: "string", value: "\ufffd" });
   });
 
   it("bounds input size, recursive syntax, and the resulting tree", () => {
