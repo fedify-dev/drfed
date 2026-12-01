@@ -3,8 +3,7 @@
 
 Vocabulary metadata for [DrFed]: what the properties of ActivityStreams,
 ActivityPub, and the extensions fediverse implementations send mean, keyed by
-absolute property IRI, with the tools that check it against what the
-vocabularies publish.
+absolute property IRI.
 
 [DrFed]: https://drfed.org/
 
@@ -41,10 +40,7 @@ gives an IRI, and the extension properties that Mastodon, Misskey, GoToSocial,
 Pleroma, Akkoma, Lemmy, PieFed, Mbin, Pixelfed, and Loops send.  The object and
 its entries are frozen, and the object has no prototype.
 
-`mise run update:known-properties` adds a property term of the Activity
-Streams namespace that the catalog lacks, as described under
-[namespace checks](#namespace-checks).  To add any other entry or change one,
-edit *src/properties.yaml*:
+To add an entry or change one, edit *src/properties.yaml*:
 
  -  Key the entry by the IRI the vocabulary's context produces, written out in
     full.  For an implementation's extension, that is the IRI its own
@@ -56,7 +52,7 @@ edit *src/properties.yaml*:
     not send; `range` does not tell a stated range from a suggested one.
  -  For a property the Activity Vocabulary or ActivityPub defines, keep the
     definition's text in `description` as it is written, including its
-    citations and errors; `mise run update:known-properties` writes it.
+    citations and errors.
  -  Link `source` to the definition, or, when there is none, to the
     implementation's federation documentation or source.
 
@@ -110,86 +106,10 @@ version of Node.js may minimize a tag differently.
 [CLDR]: https://github.com/unicode-org/cldr-json/blob/main/cldr-json/cldr-core/availableLocales.json
 
 
-Namespace checks
-----------------
+Build tools
+-----------
 
-`mise run check:known-properties` fetches what the namespaces of the
-entries publish and compares the entries with it, and
-`mise run update:known-properties` writes the values they give into
-*src/properties.yaml*, rewriting only the lines of the fields it changes, and
-adds the terms of the Activity Streams namespace that the catalog lacks.  Both
-need network access, and retry a request three times when it fails for a
-network problem: its connection fails or breaks, it times out, or it is
-answered 408, 429, 500, 502, 503, or 504.  On GitHub Actions, where
-`GITHUB_ACTIONS` is `true`, the check also reads an answer of 403 as a network
-problem, since some namespace hosts refuse its runners although they answer
-the same request elsewhere.  A namespace whose documents still cannot be
-fetched is skipped; the check warns with their URLs and passes, and
-the update lists them as left for a person to resolve.  Any other failure, such
-as a URL that is not HTTP or HTTPS, fails the namespace.  The update lists what
-no value can fix, such as an IRI that its namespace does not define, and leaves
-a field alone when two namespaces give different values for it, even when the
-entry has one of them.  It writes nothing when the result would not pass the
-schema.  Each namespace is listed in *tools/namespaces.mts* with the kind that
-reads what it publishes:
-
- -  Activity Streams: every entry whose `source` is the Activity Vocabulary or
-    ActivityPub, including `ldp:inbox`, is read from
-    <https://www.w3.org/ns/activitystreams> and the definitions it links its
-    terms to.  The IRI must be a property term of the namespace, and the
-    definition gives `description`, unless `source` points to the definition
-    of another term.  An ActivityPub definition is an item of a definition
-    list or, as for `source` and `likes`, a section of its own whose heading
-    names the property or its collection; a section gives the text of its
-    paragraphs, without its examples and notes.  An Activity Vocabulary
-    definition also gives `multiple`, the anchor of `source`, and `range`: the
-    IRIs of its types, an ordered list of them read as its members, or none
-    when the range is only prose such as `MIME Media Type`.  A quoted value
-    such as `"cm"` is read as `xsd:string`, and a restricted datatype such as
-    `xsd:float [>= 0.0f]` as its datatype.  A range with a type the context
-    gives no IRI for, or with prose beside types, is reported and not
-    checked.  The catalog must hold every property term of the namespace that
-    the context gives an IRI, and the check fails on one it lacks.  The
-    update adds it with the values of the definition the namespace links it
-    to, or of the term's only ActivityPub definition when the link points
-    elsewhere, as it does for `source`, and with a label made of the term,
-    such as `In reply to` for `inReplyTo` and `Proxy URL` for `proxyUrl`.  It
-    adds the entries after the last one the namespace covers, from where they
-    may be moved.  A term without such a definition, such as `uploadMedia`,
-    which ActivityPub does not define, is listed for a person to add.
- -  A JSON-LD context, such as GoToSocial's: a term of the context must expand
-    to the entry's IRI.  It gives no values.
- -  An RDF vocabulary in JSON-LD or Turtle, such as vCard: the vocabulary must
-    define the IRI.  An `rdfs:range` gives `range`, and without one, every type
-    that `schema:rangeIncludes` or `dcam:rangeIncludes` suggests does.  An
-    `owl:FunctionalProperty` gives `multiple: false`.  A `range` or a
-    `multiple: false` of an entry that the vocabulary does not declare is
-    reported, never removed, unless the namespace's `definedElsewhere` lists
-    it, as for the range ActivityPub gives `ldp:inbox`.
- -  An HTML page that documents each term under an anchor, such as Misskey's:
-    `source` must point to an anchor of the page.  It gives no values.
-
-To check another namespace, add it to that list.  The check prints the
-namespaces of the entries that no listed namespace covers, and a comment in
-the same file records why each of them cannot be checked: some IRIs are
-identifiers that were never meant to resolve, and others answer 404.
-
-The check fails when a namespace changes what it publishes, such as the text
-of a definition or the anchor of a term, even on a pull request that does not
-touch the catalog.  This is deliberate: the catalog follows its namespaces, and
-a difference means the catalog no longer does.  Resolve such a failure before
-other work, with `mise run update:known-properties` or by changing the entry or
-the namespace list, and commit the result as a change of its own.
-
-Besides the two commands, that list, and the catalog paths they share,
-*tools/* holds what the commands run, tested next to it: the parsers of what
-namespaces publish, the kinds of namespace above, `collectReports()`, which
-fetches with the retries above and takes a `fetch` and a `sleep` to use instead
-of the global ones, `summarizeReports()`, which decides what the check prints
-and whether it passes, `planUpdate()`, and `updateCatalog()` and
-`addEntries()`, which rewrite the catalog's text.  None of these modules reads
-or writes a file or loads a remote JSON-LD context.  *tools/compile.mts* is the
-build's part: the `tsdown` plugin that validates *src/properties.yaml* against
-its schema and turns it into a module, and `compileCatalog()`, which the
-commands also use to validate the catalog.  *tools/* is not published, so the
-parsers it uses stay development dependencies.
+*tools/compile.mts* is the build's part: the `tsdown` plugin that validates
+*src/properties.yaml* against its schema and turns it into a module, and
+`compileCatalog()`, which does the validation.  *tools/* is not published, so
+the parsers it uses stay development dependencies.

@@ -77,12 +77,8 @@
     "test": "node --test"
   },
   "devDependencies": {
-    "@fedify/vocab-runtime": "catalog:",
     "@hyperjump/json-schema": "^1.18.1",
-    "@types/n3": "^1.26.6",
     "@types/node": "catalog:",
-    "n3": "^2.13.12",
-    "parse5": "^8.1.1",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "yaml": "^2.9.0"
