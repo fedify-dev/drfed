@@ -18,7 +18,17 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { schema } from "@drfed/graphql/schema";
-import { AbsoluteIri, queryParser } from "@drfed/search-query";
+import { fromGraphQLInput } from "@drfed/graphql/search-expression-transport";
+import {
+  type SearchExpressionWire,
+  toGraphQLInput,
+} from "@drfed/graphql/search-expression-wire";
+import {
+  AbsoluteIri,
+  maxExpressionBudget,
+  maxExpressionDepth,
+  queryParser,
+} from "@drfed/search-query";
 import {
   GraphQLBoolean,
   GraphQLNonNull,
@@ -30,7 +40,11 @@ import {
 
 // Exercise the registered inputs through GraphQL execution, independently
 // of authorization, the database, and the future search field.
-async function execute(input: unknown, source?: string) {
+async function execute(
+  input: unknown,
+  source?: string,
+  consume?: (value: Parameters<typeof fromGraphQLInput>[0]) => void,
+) {
   const expression = schema.getType("SearchExpressionInput");
   assert.ok(isInputObjectType(expression) && expression.isOneOf);
   let coerced: unknown;
@@ -43,6 +57,7 @@ async function execute(input: unknown, source?: string) {
           args: { expression: { type: new GraphQLNonNull(expression) } },
           resolve(_, args) {
             coerced = args.expression;
+            consume?.(args.expression);
             return true;
           },
         },
@@ -144,14 +159,77 @@ describe("search input coercion", () => {
       expression.kind === "comparison" && expression.value.kind === "time",
     );
     const instant = expression.value.value;
-    const { result, coerced } = await execute({
+    const wire = toGraphQLInput(expression);
+    assert.deepEqual(wire, {
       timeOrder: { path: [property], operator: "GE", time: instant.toString() },
     });
+    const { result } = await execute(wire, undefined, (input) => {
+      const decoded = fromGraphQLInput(input);
+      assert.ok(decoded.kind === "comparison" && decoded.value.kind === "time");
+      assert.equal(decoded.operator, "ge");
+      assert.equal(
+        decoded.value.value.epochNanoseconds,
+        instant.epochNanoseconds,
+      );
+    });
     assert.equal(result.errors, undefined);
-    const { timeOrder } = coerced as {
-      timeOrder: { operator: string; time: Temporal.Instant };
-    };
-    assert.equal(timeOrder.operator, "ge");
-    assert.equal(timeOrder.time.epochNanoseconds, instant.epochNanoseconds);
+  });
+
+  it("round-trips a checked tree through JSON variables and GraphQL coercion", async () => {
+    const path = `.<${property}>`;
+    const pair = `${path} = <${actor}> AND NOT ${path}.<urn:content> ~= ""`;
+    const time = 'TIME "2026-11-24T09:00:00.123456789+09:00"';
+    const parsed = queryParser.run(
+      `(${pair}) OR (${path} = "Ada" AND ${path} = ${time})`,
+    );
+    if (parsed.isError) assert.fail(parsed.error);
+    const wire = toGraphQLInput(parsed.result);
+    const { result } = await execute(
+      JSON.parse(JSON.stringify(wire)),
+      undefined,
+      (input) => {
+        const decoded = fromGraphQLInput(input);
+        assert.ok(Object.isFrozen(decoded));
+        assert.deepEqual(toGraphQLInput(decoded), wire);
+      },
+    );
+    assert.equal(result.errors, undefined);
+    assert.equal(result.data?.accept, true);
+  });
+
+  it("rejects expressions that coerce but violate search-specific rules", async () => {
+    let deeplyNested: SearchExpressionWire = { eq };
+    for (let depth = 0; depth < maxExpressionDepth; depth += 1) {
+      deeplyNested = { not: deeplyNested };
+    }
+    const cases: [SearchExpressionWire, RegExp][] = [
+      [{ eq: { ...eq, path: [] } }, /path cannot be empty/iu],
+      [deeplyNested, /depth exceeds/iu],
+      [
+        { contains: { path: [property], text: "한".repeat(1500) } },
+        /size budget/iu,
+      ],
+      [
+        {
+          contains: {
+            path: Array<string>(maxExpressionBudget).fill("urn:x"),
+            text: "",
+          },
+        },
+        /size budget/iu,
+      ],
+      [{ contains: { path: [property], text: "\0" } }, /cannot contain NUL/iu],
+    ];
+    await Promise.all(
+      cases.map(async ([wire, message]) => {
+        const { result, coerced } = await execute(
+          wire,
+          undefined,
+          fromGraphQLInput,
+        );
+        assert.ok(coerced);
+        assert.match(result.errors?.[0]?.message ?? "", message);
+      }),
+    );
   });
 });
