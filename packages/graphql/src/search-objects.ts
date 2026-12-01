@@ -37,6 +37,7 @@ interface SearchHit extends SearchPosition {
 
 interface SearchPage {
   readonly first: number;
+  readonly includeTotalCount?: boolean;
   /** A position from a previous page of the same instance, cutoff, and query. */
   readonly after?: SearchPosition;
 }
@@ -44,50 +45,48 @@ interface SearchPage {
 /**
  * Searches the selected, readable object snapshots. This helper accepts a
  * checked expression and is not registered as a GraphQL field.
- * @returns Matching revisions, pagination lookahead, and an on-demand count
- * of all authorized matches before pagination.
+ * @returns Matching revisions, pagination lookahead, and, if requested, the
+ * count before pagination from the same database snapshot.
  */
 export async function searchObjectsAsOf(
   viewer: Viewer,
   instanceId: Uuid,
   asOf: Temporal.Instant,
   expression: CheckedExpression,
-  { first, after }: SearchPage,
+  { first, after, includeTotalCount = false }: SearchPage,
 ): Promise<{
   hits: SearchHit[];
   hasNextPage: boolean;
-  totalCount: () => Promise<number>;
+  totalCount?: number;
 }> {
   const selected = selectReadableAsOfObjects(viewer, instanceId, asOf);
-  const matched = viewer.db
-    .select({
-      id: selected.id,
-      resourceId: selected.resourceId,
-      observed: selected.observed,
-    })
-    .from(selected)
-    .innerJoin(
-      revisionExpansions,
-      eq(revisionExpansions.revisionId, selected.id),
-    )
-    .where(
-      and(
-        eq(selected.kind, "snapshot"),
-        eq(revisionExpansions.outcome, "expanded"),
-        compileExpression(expression, revisionExpansions.document),
+  const matched = viewer.db.$with("matched_objects").as(
+    viewer.db
+      .select({
+        id: selected.id,
+        resourceId: selected.resourceId,
+        observed: selected.observed,
+      })
+      .from(selected)
+      .innerJoin(
+        revisionExpansions,
+        eq(revisionExpansions.revisionId, selected.id),
+      )
+      .where(
+        and(
+          eq(selected.kind, "snapshot"),
+          eq(revisionExpansions.outcome, "expanded"),
+          compileExpression(expression, revisionExpansions.document),
+        ),
       ),
-    )
-    .as("matched_objects");
-  const rows = await viewer.db
+  );
+  const page = viewer.db
     .select({
+      id: matched.id,
       resourceId: matched.resourceId,
-      revision: resourceRevisions,
-      observed: sql<Temporal.Instant>`${matched.observed}`.mapWith(
-        resourceRevisions.created,
-      ),
+      observed: matched.observed,
     })
     .from(matched)
-    .innerJoin(resourceRevisions, eq(resourceRevisions.id, matched.id))
     .where(
       after == null
         ? undefined
@@ -95,15 +94,53 @@ export async function searchObjectsAsOf(
             (${after.observed.toString()}::timestamptz, ${after.resourceId}::uuid)`,
     )
     .orderBy(desc(matched.observed), desc(matched.resourceId))
-    .limit(first + 1);
-  async function countMatches(): Promise<number> {
-    const [row] = await viewer.db.select({ total: count() }).from(matched);
-    return row?.total ?? 0;
+    .limit(first + 1)
+    .as("object_search_page");
+  const fields = {
+    revision: resourceRevisions,
+    observed: sql<Temporal.Instant>`${page.observed}`.mapWith(
+      resourceRevisions.created,
+    ),
+  };
+  const order = [desc(page.observed), desc(page.resourceId)] as const;
+  let hits: SearchHit[];
+  let totalCount: number | undefined;
+  if (includeTotalCount) {
+    const totals = viewer.db
+      .select({ total: count().as("total") })
+      .from(matched)
+      .as("object_search_totals");
+    // Anchor on the count so an empty page still returns the total. Both
+    // reads share a statement snapshot and the same authorized match set.
+    const rows = await viewer.db
+      .with(matched)
+      .select({ ...fields, total: totals.total })
+      .from(totals)
+      .leftJoin(page, sql`true`)
+      .leftJoin(resourceRevisions, eq(resourceRevisions.id, page.id))
+      .orderBy(...order);
+    totalCount = rows[0]?.total ?? 0;
+    hits = rows.flatMap(({ revision, observed }) =>
+      revision == null
+        ? []
+        : [{ revision, observed, resourceId: revision.resourceId }],
+    );
+  } else {
+    const rows = await viewer.db
+      .with(matched)
+      .select(fields)
+      .from(page)
+      .innerJoin(resourceRevisions, eq(resourceRevisions.id, page.id))
+      .orderBy(...order);
+    hits = rows.map(({ revision, observed }) => ({
+      revision,
+      observed,
+      resourceId: revision.resourceId,
+    }));
   }
-  let total: Promise<number> | undefined;
   return {
-    hits: rows.slice(0, first),
-    hasNextPage: rows.length > first,
-    totalCount: () => (total ??= countMatches()),
+    hits: hits.slice(0, first),
+    hasNextPage: hits.length > first,
+    ...(totalCount === undefined ? {} : { totalCount }),
   };
 }

@@ -18,6 +18,14 @@ import { createHash } from "node:crypto";
 
 import { type Uuid, validateUuid } from "@drfed/models/uuid";
 import { PothosValidationError } from "@pothos/core";
+import {
+  GraphQLIncludeDirective,
+  type GraphQLResolveInfo,
+  GraphQLSkipDirective,
+  Kind,
+  type SelectionSetNode,
+  getDirectiveValues,
+} from "graphql";
 
 import builder, { type UserContext } from "./builder.ts";
 import { ResourceRevision } from "./revision.ts";
@@ -39,7 +47,7 @@ const SearchHit = builder.objectRef<Hit>("ObjectSearchHit").implement({
 
 export const ObjectSearchConnection = builder.connectionObject<
   typeof SearchHit,
-  { totalCount: () => Promise<number> },
+  { totalCount: number | undefined },
   false,
   false
 >({
@@ -51,7 +59,12 @@ export const ObjectSearchConnection = builder.connectionObject<
     totalCount: t.int({
       description:
         "The number of readable objects that match before pagination.",
-      resolve: (connection) => connection.totalCount(),
+      resolve(connection) {
+        if (connection.totalCount === undefined) {
+          throw new Error("Object search count was not selected");
+        }
+        return connection.totalCount;
+      },
     }),
   }),
 });
@@ -95,17 +108,60 @@ interface SearchArguments {
   after?: string | null | undefined;
 }
 
+function selectsTotalCount(info: GraphQLResolveInfo): boolean {
+  const visited = new Set<string>();
+
+  function includesCount(set: SelectionSetNode | undefined): boolean {
+    return (
+      set?.selections.some((selection) => {
+        if (
+          getDirectiveValues(
+            GraphQLSkipDirective,
+            selection,
+            info.variableValues,
+          )?.if === true ||
+          getDirectiveValues(
+            GraphQLIncludeDirective,
+            selection,
+            info.variableValues,
+          )?.if === false
+        ) {
+          return false;
+        }
+        switch (selection.kind) {
+          case Kind.FIELD:
+            return selection.name.value === "totalCount";
+          case Kind.INLINE_FRAGMENT:
+            return includesCount(selection.selectionSet);
+          case Kind.FRAGMENT_SPREAD: {
+            const name = selection.name.value;
+            if (visited.has(name)) return false;
+            visited.add(name);
+            return includesCount(info.fragments[name]?.selectionSet);
+          }
+          default:
+            return false;
+        }
+      }) ?? false
+    );
+  }
+
+  return info.fieldNodes.some((node) => includesCount(node.selectionSet));
+}
+
 /**
  * Resolves a forward page under the parent instance's authorization scopes.
  * @param ctx The viewer and database.
  * @param instanceId The authorized parent instance's ID.
  * @param args The coerced GraphQL arguments.
+ * @param info The connection selection, including fragments and directives.
  * @returns Matching revisions, pagination information, and an on-demand count.
  */
 export async function resolveObjectSearch(
   ctx: UserContext,
   instanceId: Uuid,
   args: SearchArguments,
+  info: GraphQLResolveInfo,
 ) {
   const expression = fromGraphQLInput(args.expression);
   const first = args.first ?? 20;
@@ -129,7 +185,11 @@ export async function resolveObjectSearch(
     instanceId,
     args.asOf,
     expression,
-    { first, ...(after === undefined ? {} : { after }) },
+    {
+      first,
+      includeTotalCount: selectsTotalCount(info),
+      ...(after === undefined ? {} : { after }),
+    },
   );
   const edges = hits.map((node) => ({
     node,

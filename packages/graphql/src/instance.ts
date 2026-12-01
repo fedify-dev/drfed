@@ -124,8 +124,8 @@ const LocalInstanceRef = builder.drizzleNode("localInstances", {
         first: t.arg.int(),
         after: t.arg.string(),
       },
-      resolve: (instance, args, ctx) =>
-        resolveObjectSearch(ctx, instance.id, args),
+      resolve: (instance, args, ctx, info) =>
+        resolveObjectSearch(ctx, instance.id, args, info),
     }),
   }),
 });
