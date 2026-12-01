@@ -1648,6 +1648,67 @@ describe("LocalInstance resource connections", () => {
     }
   `;
 
+  it("uses the backing instance ID for lists, detail lookups, and search", async () => {
+    await withWriter(async ({ harness: { db }, account, auth, query }) => {
+      const localId = uuidV7();
+      const backingId = uuidV7();
+      await db
+        .insert(schema.localInstances)
+        .values({ id: localId, slug: "browse-distinct", expires });
+      await db.insert(schema.instances).values({
+        id: backingId,
+        localId,
+        host: "browse-distinct.drfed.org",
+      });
+      await db.insert(schema.instanceMembers).values({
+        accountId: account.id,
+        instanceId: backingId,
+        accepted: created,
+        created,
+      });
+      const iri = `${CAROL}/notes/distinct-instance`;
+      const received = await receive(db, iri, [], "needle");
+      const arrival = Temporal.Instant.from("2026-11-25T00:00:00Z");
+      await receipt(db, received.revisionId, backingId, "object", arrival);
+      const id = globalId("Resource", received.resourceId);
+      const result = await query(
+        `query DistinctInstance($instance: ID!, $resource: ID!, $iri: IRI!, $asOf: DateTime!) {
+          node(id: $instance) {
+            ... on LocalInstance {
+              objects(first: 5, filter: { observed: { from: $asOf } }) {
+                totalCount edges { node { id } }
+              }
+              resource(id: $resource) { id }
+              resourceByIri(iri: $iri) { id }
+              searchObjects(asOf: $asOf, expression: { contains: { path: ["${AS}#content"], text: "needle" } }) {
+                totalCount edges { node { revision { id } } }
+              }
+            }
+          }
+        }`,
+        {
+          instance: instanceNodeId(localId),
+          resource: id,
+          iri,
+          asOf: arrival.toString(),
+        },
+        auth,
+      );
+      assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+      assert.deepEqual(result.data?.node, {
+        objects: { totalCount: 1, edges: [{ node: { id } }] },
+        resource: { id },
+        resourceByIri: { id },
+        searchObjects: {
+          totalCount: 1,
+          edges: [
+            { node: { revision: { id: revisionId(received.revisionId) } } },
+          ],
+        },
+      });
+    });
+  });
+
   it("lists saved unsent activities, revision-only objects, and owned collections", async () => {
     await withWriter(async ({ harness: { db }, auth, query, save }) => {
       const [activity] = await save(
