@@ -14,10 +14,23 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-import { AbsoluteIri, parseSearchInstant } from "@drfed/search-query";
+import {
+  AbsoluteIri,
+  type CheckedExpression,
+  type Expression,
+  type Literal,
+  type PropertyPath,
+  checkExpression,
+  createPropertyPath,
+  maxExpressionBudget,
+  maxExpressionDepth,
+  parseSearchInstant,
+} from "@drfed/search-query";
+import { PothosValidationError } from "@pothos/core";
 import { Kind } from "graphql";
 
 import builder from "./builder.ts";
+import { searchTimeOperators } from "./search-expression-wire.ts";
 
 function readIri(value: unknown): AbsoluteIri {
   const iri = typeof value === "string" ? AbsoluteIri.parse(value) : undefined;
@@ -84,11 +97,11 @@ const SearchContainsInput = builder.inputType("SearchContainsInput", {
 
 const SearchTimeOperator = builder.enumType("SearchTimeOperator", {
   values: {
-    LT: { value: "lt" },
-    LE: { value: "le" },
-    GT: { value: "gt" },
-    GE: { value: "ge" },
-  } as const,
+    LT: { value: searchTimeOperators.LT },
+    LE: { value: searchTimeOperators.LE },
+    GT: { value: searchTimeOperators.GT },
+    GE: { value: searchTimeOperators.GE },
+  },
 });
 
 const SearchTimeOrderInput = builder.inputType("SearchTimeOrderInput", {
@@ -141,3 +154,93 @@ builder.inputType(SearchExpressionInput, {
     timeOrder: t.field({ type: SearchTimeOrderInput }),
   }),
 });
+
+function decodeLiteral(value: typeof SearchLiteralInput.$inferInput): Literal {
+  if (value.text !== undefined) return { kind: "string", value: value.text };
+  if (value.iri !== undefined) return { kind: "iri", value: value.iri };
+  return { kind: "time", value: value.time };
+}
+
+/**
+ * Reconstructs Canon from an expression already coerced by GraphQL.
+ * @param input The coerced input, with its scalars already parsed.
+ * @returns A checked expression ready to compile.
+ * @throws {PothosValidationError} If the expression exceeds search limits
+ * or violates a search-specific value rule.
+ */
+export function fromGraphQLInput(input: SearchExpression): CheckedExpression {
+  // Limit work before constructing the intermediate tree. Nodes and path
+  // segments each cost at least one unit in the full checked-expression budget.
+  let budget = maxExpressionBudget;
+  function spend(amount: number): void {
+    budget -= amount;
+    if (budget < 0) {
+      throw new PothosValidationError(
+        "Search expression exceeds its size budget",
+      );
+    }
+  }
+
+  function decodePath(values: readonly AbsoluteIri[]): PropertyPath {
+    spend(values.length);
+    const path = createPropertyPath(values);
+    if (path === undefined) {
+      throw new PothosValidationError("Search property path cannot be empty");
+    }
+    return path;
+  }
+
+  function decode(node: SearchExpression, depth: number): Expression {
+    if (depth > maxExpressionDepth) {
+      throw new PothosValidationError(
+        `Search expression depth exceeds ${maxExpressionDepth}`,
+      );
+    }
+    spend(1);
+    const { and, or, not, eq, contains, timeOrder } = node;
+    if (and != null) {
+      return {
+        kind: "and",
+        left: decode(and.left, depth + 1),
+        right: decode(and.right, depth + 1),
+      };
+    }
+    if (or != null) {
+      return {
+        kind: "or",
+        left: decode(or.left, depth + 1),
+        right: decode(or.right, depth + 1),
+      };
+    }
+    if (not != null) return { kind: "not", operand: decode(not, depth + 1) };
+    if (eq != null) {
+      return {
+        kind: "comparison",
+        operator: "eq",
+        path: decodePath(eq.path),
+        value: decodeLiteral(eq.value),
+      };
+    }
+    if (contains != null) {
+      return {
+        kind: "comparison",
+        operator: "contains",
+        path: decodePath(contains.path),
+        value: { kind: "string", value: contains.text },
+      };
+    }
+    if (timeOrder != null) {
+      return {
+        kind: "comparison",
+        operator: timeOrder.operator,
+        path: decodePath(timeOrder.path),
+        value: { kind: "time", value: timeOrder.time },
+      };
+    }
+    throw new PothosValidationError("Expected a search expression variant");
+  }
+
+  const checked = checkExpression(decode(input, 1));
+  if (!checked.ok) throw new PothosValidationError(checked.error);
+  return checked.expression;
+}

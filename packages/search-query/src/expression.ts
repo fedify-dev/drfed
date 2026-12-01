@@ -140,7 +140,7 @@ export type CheckedExpression = Expression & {
 };
 
 export const maxExpressionDepth = 32;
-const maxExpressionBudget = 4096;
+export const maxExpressionBudget = 4096;
 const utf8 = new TextEncoder();
 
 type CheckResult =
