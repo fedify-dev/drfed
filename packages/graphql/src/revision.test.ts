@@ -2156,6 +2156,44 @@ describe("LocalInstance.resourceByIri", () => {
   });
 });
 
+it("only confirms related links to resources in the requested instance", async () => {
+  await withWriter(async ({ harness: { db }, account, auth, query }) => {
+    const other = await seedWorkspace(db);
+    await db.insert(schema.instanceMembers).values({
+      accountId: account.id,
+      instanceId: other,
+      accepted: created,
+      created,
+    });
+    const here = await receive(db, `${CAROL}/notes/link-here`, [], "here");
+    const there = await receive(db, `${CAROL}/notes/link-there`, [], "there");
+    await receipt(db, here.revisionId);
+    await receipt(db, there.revisionId, other);
+    const hereId = globalId("Resource", here.resourceId);
+    const thereId = globalId("Resource", there.resourceId);
+    const result = await query(
+      `query ScopedLinks($ids: [ID!]!, $other: ID!) {
+        here: localInstanceBySlug(slug: "test-instance") {
+          resourcesByIds(ids: $ids) { id }
+        }
+        there: node(id: $other) {
+          ... on LocalInstance { resourcesByIds(ids: $ids) { id } }
+        }
+      }`,
+      {
+        ids: [hereId, thereId, hereId, globalId("Resource", uuidV7())],
+        other: Buffer.from(`LocalInstance:${other}`).toString("base64"),
+      },
+      auth,
+    );
+    assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+    assert.deepEqual(result.data, {
+      here: { resourcesByIds: [{ id: hereId }] },
+      there: { resourcesByIds: [{ id: thereId }] },
+    });
+  });
+});
+
 async function associatedResources(
   db: Database,
   instanceId: Uuid,

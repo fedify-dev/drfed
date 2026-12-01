@@ -27,6 +27,7 @@ import {
 import { createLazyLoadQuery, createPaginationFragment } from "solid-relay";
 
 import { CopyButton } from "~/components/CopyButton.tsx";
+import { InstanceResourceLinks } from "~/components/InstanceResourceLinks.tsx";
 import { resourceView } from "~/components/InstanceResources.tsx";
 import { LoadingIndicator } from "~/components/LoadingIndicator.tsx";
 import { ResourceRevision } from "~/components/ResourceRevision.tsx";
@@ -163,6 +164,7 @@ function ScopedHistory(props: {
               <section class={styles.panel}>
                 <Show
                   when={selected()}
+                  keyed
                   fallback={
                     <Show when={props.revision !== undefined}>
                       <p class={styles.notice}>
@@ -173,10 +175,12 @@ function ScopedHistory(props: {
                   }
                 >
                   {(revision) => (
-                    <ResourceRevision
-                      $revision={revision()}
-                      head={revision().sequence === head()}
-                    />
+                    <InstanceResourceLinks slug={props.slug} view={props.view}>
+                      <ResourceRevision
+                        $revision={revision}
+                        head={revision.sequence === head()}
+                      />
+                    </InstanceResourceLinks>
                   )}
                 </Show>
               </section>
@@ -245,7 +249,7 @@ function InstanceResourceHistory(props: {
         <>
           <Show
             when={resource().revisions.edges.length > 0}
-            fallback={<p>No revisions to show</p>}
+            fallback={<p>No saved revisions.</p>}
           >
             <ResourceTimelineEntries
               revisions={resource().revisions.edges.map(({ node }) => node)}

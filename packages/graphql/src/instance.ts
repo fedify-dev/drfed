@@ -29,6 +29,7 @@ import {
   resolveInstanceResource,
   resolveInstanceResourceByIri,
   resolveInstanceResources,
+  resolveInstanceResourcesByIds,
 } from "./instance-resources.ts";
 import { Resource } from "./resource.ts";
 import { ObjectSearchConnection, resolveObjectSearch } from "./search-entry.ts";
@@ -161,6 +162,21 @@ const LocalInstanceRef = builder.drizzleNode("localInstances", {
         local.instance == null
           ? null
           : resolveInstanceResourceByIri(ctx, local.instance.id, iri),
+    }),
+    resourcesByIds: t.field({
+      type: [Resource],
+      description:
+        "Up to 100 resource IDs to resolve in this instance. Unknown, unreadable, and out-of-scope resources are omitted.",
+      select: backingInstance,
+      args: { ids: t.arg.globalIDList({ for: Resource, required: true }) },
+      resolve: (local, { ids }, ctx) =>
+        local.instance == null
+          ? []
+          : resolveInstanceResourcesByIds(
+              ctx,
+              local.instance.id,
+              ids.map(({ id }) => id),
+            ),
     }),
     ...Object.fromEntries(
       (
