@@ -17,8 +17,14 @@
 import { Title } from "@solidjs/meta";
 import { A, type RouteSectionProps, useSearchParams } from "@solidjs/router";
 import { graphql } from "relay-runtime";
-import { ErrorBoundary, Show, Suspense } from "solid-js";
-import { createLazyLoadQuery } from "solid-relay";
+import {
+  ErrorBoundary,
+  Show,
+  Suspense,
+  createMemo,
+  createSignal,
+} from "solid-js";
+import { createLazyLoadQuery, createPaginationFragment } from "solid-relay";
 
 import { CopyButton } from "~/components/CopyButton.tsx";
 import { resourceView } from "~/components/InstanceResources.tsx";
@@ -27,6 +33,7 @@ import { ResourceRevision } from "~/components/ResourceRevision.tsx";
 import { ResourceTimelineEntries } from "~/components/ResourceTimeline.tsx";
 import { WORDING, instanceResourceHref, parseSequence } from "~/resource.ts";
 
+import type { InstanceResourceHistory_query$key } from "./__generated__/InstanceResourceHistory_query.graphql.ts";
 import type { InstanceResourcePageQuery } from "./__generated__/InstanceResourcePageQuery.graphql.ts";
 
 import styles from "~/styles/resource.module.css";
@@ -39,26 +46,13 @@ const resourceQuery = graphql`
     $latest: Boolean!
     $exact: Boolean!
   ) @throwOnFieldError {
+    ...InstanceResourceHistory_query @arguments(slug: $slug, id: $id)
     localInstanceBySlug(slug: $slug) {
       resource(id: $id) {
         id
         iri
         currentRevision {
           sequence
-        }
-        revisions(first: 20) {
-          pageInfo {
-            hasNextPage
-          }
-          edges {
-            node {
-              sequence
-              kind
-              capture
-              backfilled
-              created
-            }
-          }
         }
         latest: revisions(first: 1) @include(if: $latest) {
           edges {
@@ -81,6 +75,10 @@ export default function InstanceResourcePage(props: RouteSectionProps) {
   const [search] = useSearchParams<{ view?: string; revision?: string }>();
   const slug = () => props.params.slug ?? "";
   const view = () => resourceView(search.view);
+  const target = createMemo(() => {
+    const { id } = props.params;
+    return id === undefined ? undefined : { id, slug: slug() };
+  });
   return (
     <main class={styles.page}>
       <Title>Resource — DrFed</Title>
@@ -90,15 +88,15 @@ export default function InstanceResourcePage(props: RouteSectionProps) {
       >
         ← Instance resources
       </A>
-      <Show when={props.params.id} keyed>
-        {(id) => (
+      <Show when={target()} keyed>
+        {(resource) => (
           <ErrorBoundary
             fallback={<p role="alert">Unable to load this resource.</p>}
           >
             <Suspense fallback={<LoadingIndicator label="Loading resource…" />}>
               <ScopedHistory
-                slug={slug()}
-                id={id}
+                slug={resource.slug}
+                id={resource.id}
                 view={view()}
                 revision={search.revision}
               />
@@ -152,19 +150,14 @@ function ScopedHistory(props: {
             <div class={styles.railLayout}>
               <section class={styles.panel}>
                 <h2>History</h2>
-                <Show
-                  when={resource().revisions.edges.length > 0}
-                  fallback={<p>No revisions to show</p>}
-                >
-                  <ResourceTimelineEntries
-                    revisions={resource().revisions.edges.map(
-                      ({ node }) => node,
-                    )}
-                    head={head()}
-                    selected={selected()?.sequence}
-                    complete={!resource().revisions.pageInfo.hasNextPage}
-                    href={href}
-                  />
+                <Show when={data()}>
+                  {(root) => (
+                    <InstanceResourceHistory
+                      $query={root()}
+                      selected={selected()?.sequence}
+                      href={href}
+                    />
+                  )}
                 </Show>
               </section>
               <section class={styles.panel}>
@@ -191,6 +184,90 @@ function ScopedHistory(props: {
           </>
         );
       }}
+    </Show>
+  );
+}
+
+function InstanceResourceHistory(props: {
+  $query: InstanceResourceHistory_query$key;
+  selected: number | undefined;
+  href: (sequence: number) => string;
+}) {
+  const page = createPaginationFragment(
+    // Starting at Query keeps the instance lookup in Relay's refetch.
+    graphql`
+      fragment InstanceResourceHistory_query on Query
+      @throwOnFieldError
+      @argumentDefinitions(
+        slug: { type: "String!" }
+        id: { type: "ID!" }
+        count: { type: "Int", defaultValue: 20 }
+        cursor: { type: "String" }
+      )
+      @refetchable(queryName: "InstanceResourceHistoryPaginationQuery") {
+        localInstanceBySlug(slug: $slug) {
+          resource(id: $id) {
+            currentRevision {
+              sequence
+            }
+            revisions(first: $count, after: $cursor)
+              @connection(key: "InstanceResourceHistory_revisions") {
+              edges {
+                node {
+                  id
+                  sequence
+                  kind
+                  capture
+                  backfilled
+                  created
+                }
+              }
+            }
+          }
+        }
+      }
+    `,
+    () => props.$query,
+  );
+  const [failed, setFailed] = createSignal(false);
+  function loadOlder() {
+    if (!page.hasNext || page.isLoadingNext) return;
+    setFailed(false);
+    page.loadNext(20, {
+      onComplete(error) {
+        if (error) setFailed(true);
+      },
+    });
+  }
+  return (
+    <Show when={page()?.localInstanceBySlug?.resource}>
+      {(resource) => (
+        <>
+          <Show
+            when={resource().revisions.edges.length > 0}
+            fallback={<p>No revisions to show</p>}
+          >
+            <ResourceTimelineEntries
+              revisions={resource().revisions.edges.map(({ node }) => node)}
+              head={resource().currentRevision?.sequence}
+              selected={props.selected}
+              complete={!page.hasNext}
+              href={props.href}
+            />
+          </Show>
+          <Show when={page.isLoadingNext}>
+            <LoadingIndicator label="Loading older revisions…" />
+          </Show>
+          <Show when={failed()}>
+            <p role="alert">Could not load older revisions.</p>
+          </Show>
+          <Show when={page.hasNext && !page.isLoadingNext}>
+            <button type="button" class={styles.loadMore} onClick={loadOlder}>
+              {failed() ? "Retry" : "Load older revisions"}
+            </button>
+          </Show>
+        </>
+      )}
     </Show>
   );
 }
