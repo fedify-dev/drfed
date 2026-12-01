@@ -22,6 +22,8 @@ import { DrizzleQueryError } from "drizzle-orm";
 import { eq } from "drizzle-orm/sql/expressions";
 
 import builder, { type DrFedObjectRef } from "./builder.ts";
+import { ObjectSearchConnection, resolveObjectSearch } from "./search-entry.ts";
+import { SearchExpressionInput } from "./search-expression-transport.ts";
 
 const InstanceRef = builder.drizzleNode("instances", {
   name: "Instance",
@@ -111,6 +113,20 @@ const LocalInstanceRef = builder.drizzleNode("localInstances", {
       description: "The expire date of the instance.",
     }),
     maxActors: t.exposeInt("maxActors"),
+    searchObjects: t.field({
+      type: ObjectSearchConnection,
+      description:
+        "Searches readable object revisions observed by this instance at the given cutoff.",
+      select: { columns: { id: true } },
+      args: {
+        expression: t.arg({ type: SearchExpressionInput, required: true }),
+        asOf: t.arg({ type: "DateTime", required: true }),
+        first: t.arg.int(),
+        after: t.arg.string(),
+      },
+      resolve: (instance, args, ctx) =>
+        resolveObjectSearch(ctx, instance.id, args),
+    }),
   }),
 });
 

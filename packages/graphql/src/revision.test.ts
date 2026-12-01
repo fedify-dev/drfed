@@ -1195,6 +1195,123 @@ async function receipt(
     .values({ deliveryId, revisionId: revision, role });
 }
 
+describe("LocalInstance.searchObjects", () => {
+  const operation = `
+    query Search($instance: ID!, $expression: SearchExpressionInput!, $asOf: DateTime!, $after: String) {
+      node(id: $instance) {
+        ... on LocalInstance {
+          searchObjects(expression: $expression, asOf: $asOf, first: 5, after: $after) {
+            edges { node { resourceId revisionId } }
+            pageInfo { endCursor hasNextPage }
+          }
+        }
+      }
+    }
+  `;
+  const asOf = "2026-11-25T00:00:00Z";
+  const variables = {
+    instance: Buffer.from(`LocalInstance:${localInstanceId}`).toString(
+      "base64",
+    ),
+    expression: { contains: { path: [`${AS}#content`], text: "needle" } },
+    asOf,
+  };
+
+  it("returns matching resource and revision IDs to an instance member", async () => {
+    await withWriter(async ({ harness: { db }, auth, query }) => {
+      const match = await receive(
+        db,
+        `${CAROL}/notes/search-match`,
+        [],
+        "needle",
+      );
+      const arrival = Temporal.Instant.from(asOf);
+      await receipt(db, match.revisionId, localInstanceId, "object", arrival);
+      const newer = await receive(
+        db,
+        `${CAROL}/notes/search-match`,
+        [],
+        "different",
+      );
+      await receipt(
+        db,
+        newer.revisionId,
+        localInstanceId,
+        "object",
+        arrival.add({ seconds: 1 }),
+      );
+
+      const result = await query(operation, variables, auth);
+      assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+      const connection = result.data?.node.searchObjects;
+      assert.ok(connection);
+      assert.deepEqual(connection.edges, [
+        {
+          node: {
+            resourceId: globalId("Resource", match.resourceId),
+            revisionId: revisionId(match.revisionId),
+          },
+        },
+      ]);
+      const { endCursor, hasNextPage } = connection.pageInfo;
+      assert.equal(typeof endCursor, "string");
+      assert.equal(hasNextPage, false);
+
+      const next = await query(
+        operation,
+        { ...variables, after: endCursor },
+        auth,
+      );
+      assert.equal(next.errors, undefined);
+      assert.deepEqual(next.data?.node.searchObjects.edges, []);
+
+      const wrongCutoff = await query(
+        operation,
+        {
+          ...variables,
+          asOf: arrival.add({ seconds: 1 }).toString(),
+          after: endCursor,
+        },
+        auth,
+      );
+      assert.match(
+        JSON.stringify(wrongCutoff.errors),
+        /Invalid object search cursor/u,
+      );
+    });
+  });
+
+  it("denies an authenticated non-member", async () => {
+    await withWriter(async ({ harness: { db }, query }) => {
+      const { auth } = await seedViewer(db);
+      const result = await query(operation, variables, auth);
+      assert.equal(result.data?.node, null);
+      assert.match(
+        JSON.stringify(result.errors),
+        /Not authorized to read fields for LocalInstance/u,
+      );
+    });
+  });
+
+  it("rejects a path that is empty after GraphQL coercion", async () => {
+    await withWriter(async ({ auth, query }) => {
+      const result = await query(
+        operation,
+        {
+          ...variables,
+          expression: { contains: { path: [], text: "needle" } },
+        },
+        auth,
+      );
+      assert.equal(result.data?.node, null);
+      assert.match(
+        JSON.stringify(result.errors),
+        /Search property path cannot be empty/u,
+      );
+    });
+  });
+});
+
 describe("searchObjectsAsOf", () => {
   function searchExpression() {
     const parsed = queryParser.run(`.<${AS}#content> ~= "needle"`);
