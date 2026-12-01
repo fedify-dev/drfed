@@ -14,14 +14,17 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-export type {
-  CheckedExpression,
-  Comparison,
-  Expression,
-  IriLiteral,
-  Literal,
-  PropertyPath,
-  StringLiteral,
-  TimeLiteral,
+export {
+  AbsoluteIri,
+  type CheckedExpression,
+  type Comparison,
+  type Expression,
+  type IriLiteral,
+  type Literal,
+  type PropertyPath,
+  type StringLiteral,
+  type TimeLiteral,
+  checkExpression,
+  createPropertyPath,
 } from "./expression.ts";
 export { comparison, propertyPath, queryParser } from "./parser.ts";

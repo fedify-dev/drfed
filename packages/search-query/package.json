@@ -37,6 +37,7 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@fedify/vocab-runtime": "catalog:",
     "arcsecond": "^5.0.0"
   },
   "devDependencies": {
