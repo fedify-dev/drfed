@@ -18,13 +18,11 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 
 import type { Database } from "@drfed/models";
-import {
-  compileExpression,
-  compileStringOrIriEquality,
-  compileSubstring,
-} from "@drfed/models/search-query-compiler";
+import { compileExpression } from "@drfed/models/search-query-compiler";
 import {
   AbsoluteIri,
+  type Expression,
+  checkExpression,
   createPropertyPath,
   queryParser,
 } from "@drfed/search-query";
@@ -83,15 +81,18 @@ function equality(
   kind: "string" | "iri",
   value: string,
 ) {
-  return compileStringOrIriEquality(
-    {
-      kind: "comparison",
-      operator: "eq",
-      path: propertyPath(...path),
-      value: kind === "iri" ? { kind, value: iri(value) } : { kind, value },
-    },
-    sql`candidate.document`,
-  );
+  return compileTestExpression({
+    kind: "comparison",
+    operator: "eq",
+    path: propertyPath(...path),
+    value: kind === "iri" ? { kind, value: iri(value) } : { kind, value },
+  });
+}
+
+function compileTestExpression(expression: Expression) {
+  const checked = checkExpression(expression);
+  if (!checked.ok) assert.fail(checked.error);
+  return compileExpression(checked.expression, sql`candidate.document`);
 }
 
 it("matches any embedded value at the exact path without following references", async () => {
@@ -253,15 +254,12 @@ it("matches case-insensitive substrings literally on the requested string path",
       ],
       null,
     ];
-    const predicate = compileSubstring(
-      {
-        kind: "comparison",
-        path: propertyPath(content),
-        operator: "contains",
-        value: { kind: "string", value: "Ada%_!" },
-      },
-      sql`candidate.document`,
-    );
+    const predicate = compileTestExpression({
+      kind: "comparison",
+      path: propertyPath(content),
+      operator: "contains",
+      value: { kind: "string", value: "Ada%_!" },
+    });
     const result = await db
       .select({ matched: predicate })
       .from(sql`jsonb_array_elements(${JSON.stringify(documents)}::text::jsonb)

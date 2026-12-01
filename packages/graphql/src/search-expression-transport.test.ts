@@ -154,17 +154,17 @@ describe("search input coercion", () => {
       `.<${property}> >= TIME "0000-01-01T00:00:00.123456789+01:00"`,
     );
     if (parsed.isError) assert.fail(parsed.error);
-    const expression = parsed.result;
+    const expression = parsed.result.tree;
     assert.ok(
       expression.kind === "comparison" && expression.value.kind === "time",
     );
     const instant = expression.value.value;
-    const wire = toGraphQLInput(expression);
+    const wire = toGraphQLInput(parsed.result);
     assert.deepEqual(wire, {
       timeOrder: { path: [property], operator: "GE", time: instant.toString() },
     });
     const { result } = await execute(wire, undefined, (input) => {
-      const decoded = fromGraphQLInput(input);
+      const decoded = fromGraphQLInput(input).tree;
       assert.ok(decoded.kind === "comparison" && decoded.value.kind === "time");
       assert.equal(decoded.operator, "ge");
       assert.equal(

@@ -19,6 +19,7 @@ import { describe, it } from "node:test";
 
 import {
   AbsoluteIri,
+  type CheckedExpression,
   type Expression,
   checkExpression,
   createPropertyPath,
@@ -76,22 +77,45 @@ describe("checked expression constructors", () => {
     } satisfies Expression;
     const checked = checkExpression({ kind: "not", operand: comparison });
     if (!checked.ok) assert.fail(checked.error);
-    assert.deepEqual(checked.expression, { kind: "not", operand: comparison });
-    assert.ok(
-      checked.expression.kind === "not" &&
-        checked.expression.operand.kind === "comparison",
-    );
-    const { operand } = checked.expression;
+    const { tree } = checked.expression;
+    assert.deepEqual(tree, { kind: "not", operand: comparison });
+    assert.ok(tree.kind === "not" && tree.operand.kind === "comparison");
+    const { operand } = tree;
     assert.ok(operand.value.kind === "time");
     assert.ok(operand.value.value.equals(instant));
     assert.notStrictEqual(operand.value.value, instant);
     assert.ok(Object.isFrozen(operand.value.value));
     assert.ok(Object.isFrozen(operand.path));
     assert.ok(Object.isFrozen(checked.expression));
+    assert.ok(Object.isFrozen(tree));
     assert.ok(Object.isFrozen(operand));
     assert.ok(Object.isFrozen(operand.value));
     comparison.value.value = Temporal.Instant.fromEpochMilliseconds(0);
     assert.ok(operand.value.value.equals(instant));
+  });
+
+  it("requires checking again after copying or changing a tree", () => {
+    const result = checkExpression({
+      kind: "comparison",
+      path: pathForContent(),
+      operator: "contains",
+      value: { kind: "string", value: "original" },
+    });
+    if (!result.ok) assert.fail(result.error);
+    const { expression } = result;
+    assert.ok(expression.tree.kind === "comparison");
+    const edited = {
+      ...expression.tree,
+      operator: "contains",
+      value: { kind: "string", value: "\0" },
+    } as const satisfies Expression;
+    // @ts-expect-error Spreading a wrapper cannot copy its private field.
+    const copied: CheckedExpression = { ...expression, tree: edited };
+    assert.notEqual(copied, expression);
+    // @ts-expect-error The edited tree is not a checked wrapper.
+    const unchecked: CheckedExpression = edited;
+    assert.equal(unchecked, edited);
+    assert.equal(checkExpression(edited).ok, false);
   });
 
   it("rejects text that cannot be bound to SQL verbatim", () => {
