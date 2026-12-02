@@ -376,6 +376,9 @@
       effect. The likes collection MUST be either an OrderedCollection or a
       Collection and MAY be filtered on privileges of an authenticated user or
       as appropriate when no authentication is given.
+  range:
+    - "https://www.w3.org/ns/activitystreams#Collection"
+    - "https://www.w3.org/ns/activitystreams#OrderedCollection"
   source: "https://www.w3.org/TR/activitypub/#likes"
 
 "https://www.w3.org/ns/activitystreams#shares":
@@ -388,6 +391,9 @@
       effect. The shares collection MUST be either an OrderedCollection or a
       Collection and MAY be filtered on privileges of an authenticated user or
       as appropriate when no authentication is given.
+  range:
+    - "https://www.w3.org/ns/activitystreams#Collection"
+    - "https://www.w3.org/ns/activitystreams#OrderedCollection"
   source: "https://www.w3.org/TR/activitypub/#shares"
 
 # Standard: Activity
