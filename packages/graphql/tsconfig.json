@@ -3,7 +3,8 @@
   "compilerOptions": {
     "types": ["node"],
     "paths": {
-      "@drfed/models": ["../models/src/index.ts"]
+      "@drfed/models": ["../models/src/index.ts"],
+      "@drfed/search-query": ["../search-query/src/index.ts"]
     }
   },
   "include": ["src/**/*.ts"]

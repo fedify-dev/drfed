@@ -1829,7 +1829,7 @@ describe("LocalInstance resource connections", () => {
     });
   });
 
-  it("does not list or count an object in another instance the same viewer can open", async () => {
+  it("does not expose a private receipt through another instance's resource browser", async () => {
     await withWriter(async ({ harness: { db }, account, auth, query }) => {
       const other = await seedWorkspace(db);
       await db.insert(schema.instanceMembers).values({
@@ -1838,40 +1838,70 @@ describe("LocalInstance resource connections", () => {
         accepted: created,
         created,
       });
-      const match = await receive(
+      const iri = `${CAROL}/notes/only-a`;
+      const match = await receive(db, iri, [ACTOR_IRI], "private");
+      const asOf = "2026-11-25T00:00:00Z";
+      await receipt(
         db,
-        `${CAROL}/notes/only-a`,
-        [ACTOR_IRI],
-        "private",
+        match.revisionId,
+        localInstanceId,
+        "object",
+        Temporal.Instant.from(asOf),
       );
-      await receipt(db, match.revisionId);
+      const operation = `
+        query PrivateReceipt($instance: ID!, $iri: IRI!, $asOf: DateTime!) {
+          node(id: $instance) {
+            ... on LocalInstance {
+              objects(first: 10) { totalCount edges { node { id } } }
+              resourceByIri(iri: $iri) { id }
+              searchObjects(asOf: $asOf, expression: {
+                contains: { path: ["${AS}#content"], text: "private" }
+              }) {
+                totalCount edges { node { revision { id } } }
+              }
+            }
+          }
+        }`;
 
-      const inOwner = await query(
-        browseObjects,
-        { instance: instanceNodeId(localInstanceId), first: 10 },
-        auth,
-      );
-      assert.equal(inOwner.errors, undefined, JSON.stringify(inOwner.errors));
-      assert.equal(inOwner.data?.node.objects.totalCount, 1);
-      assert.deepEqual(inOwner.data?.node.objects.edges, [
-        { node: { id: globalId("Resource", match.resourceId) } },
-      ]);
+      const { auth: adminAuth } = await seedViewer(db, { admin: true });
+      const id = globalId("Resource", match.resourceId);
+      for (const viewer of [auth, adminAuth]) {
+        const inOwner = await query(
+          operation,
+          { instance: instanceNodeId(localInstanceId), iri, asOf },
+          viewer,
+        );
+        assert.equal(inOwner.errors, undefined, JSON.stringify(inOwner.errors));
+        assert.deepEqual(inOwner.data?.node, {
+          objects: { totalCount: 1, edges: [{ node: { id } }] },
+          resourceByIri: { id },
+          searchObjects: {
+            totalCount: 1,
+            edges: [
+              { node: { revision: { id: revisionId(match.revisionId) } } },
+            ],
+          },
+        });
+      }
 
-      const elsewhere = await query(
-        browseObjects,
-        { instance: instanceNodeId(other), first: 10 },
-        auth,
-      );
-      assert.equal(
-        elsewhere.errors,
-        undefined,
-        JSON.stringify(elsewhere.errors),
-      );
-      assert.deepEqual(elsewhere.data?.node.objects, {
-        totalCount: 0,
-        edges: [],
-        pageInfo: { endCursor: null, hasNextPage: false },
-      });
+      const { auth: otherAuth } = await seedViewer(db, { memberOf: other });
+      for (const viewer of [auth, otherAuth, adminAuth]) {
+        const elsewhere = await query(
+          operation,
+          { instance: instanceNodeId(other), iri, asOf },
+          viewer,
+        );
+        assert.equal(
+          elsewhere.errors,
+          undefined,
+          JSON.stringify(elsewhere.errors),
+        );
+        assert.deepEqual(elsewhere.data?.node, {
+          objects: { totalCount: 0, edges: [] },
+          resourceByIri: null,
+          searchObjects: { totalCount: 0, edges: [] },
+        });
+      }
     });
   });
 });

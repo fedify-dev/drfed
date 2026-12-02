@@ -743,7 +743,7 @@ const { queryParser } = await import(${JSON.stringify(pathToFileURL(require.reso
 const { compileExpression } = await import(${JSON.stringify(pathToFileURL(require.resolve("@drfed/models/search-query-compiler")).href)});
 const parsed = queryParser.run('.<https://www.w3.org/ns/activitystreams#name> = "Ada"');
 assert.equal(parsed.isError, false);
-assert.equal(parsed.result.kind, "comparison");
+assert.equal(parsed.result.tree.kind, "comparison");
 assert.equal(typeof compileExpression, "function");
 for (const name of ["appendResourceRevision", "loadCurrentResourceRevision", "loadResourceRevision", "listResourceRevisions"]) {
   assert.equal(typeof revisions[name], "function", name);
