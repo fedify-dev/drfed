@@ -1,11 +1,15 @@
-DrFed search query
-==================
+@drfed/search-query
+===================
 
-`@drfed/search-query` parses DrFed search text into an immutable
-`CheckedExpression` ready for compilation. Property paths and IRI literals
-keep their original spelling after validation with Fedify's `parseIri()`.
-`TIME` literals require `Temporal.Instant` in the runtime. The package is
-independent of GraphQL and database code.
+The search expression parser for [DrFed]. Use it to
+validate the same query text users enter in **Search objects**. It works
+in browsers and on the server without GraphQL or a database.
+
+[DrFed]: https://drfed.org/
+
+
+Parse a query
+-------------
 
 ~~~~ typescript
 import { queryParser } from "@drfed/search-query";
@@ -16,6 +20,14 @@ const parsed = queryParser.run(
 if (parsed.isError) throw new Error(parsed.error);
 const expression = parsed.result;
 ~~~~
+
+On success, `parsed.result` is an immutable `CheckedExpression` and
+`parsed.result.tree` is its expression tree. The parser does not execute
+the query or select which revisions to search.
+
+
+Query syntax
+------------
 
 Paths use adjacent `.<IRI>` segments with absolute property IRIs. Nested
 paths walk embedded values in the document without following IRI references.
@@ -31,8 +43,8 @@ ignores case. `%`, `_`, and `!` are ordinary characters and do not need
 escaping.
 
 Use `NOT`, `AND`, and `OR` (in that order of precedence), and parentheses
-to group expressions. The parser does not execute the query or select
-which revisions to search.
+to group expressions. Parsing a `TIME` literal requires `Temporal.Instant`
+in the runtime.
 
 
 Query examples
