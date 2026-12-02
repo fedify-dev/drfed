@@ -126,6 +126,56 @@ sources only revisions they may read.
 [resource revision internals]: https://drfed.org/internals/resource-revisions#graphql-reads
 
 
+Instance resource browsing and search
+-------------------------------------
+
+On `LocalInstance`, `activities`, `objects`, and `collections` list readable
+resources associated with that instance, newest by registration time. They
+accept `filter`, `first`, and `after`. Use `pageInfo.endCursor` to continue
+with the same list and filter. `resource(id:)` and `resourceByIri(iri:)`
+return `null` for resources outside the instance or unavailable to the viewer.
+An IRI lookup does not fetch anything from the network.
+
+`searchObjects` takes a typed expression and an inclusive `asOf` cutoff.
+DrFed first selects the highest revision sequence evidenced in the
+instance by that cutoff, using storage time for local revisions and
+receipt time for inbound revisions. It then checks readability and
+matches the expression against the selected revision's expanded document.
+It does not fall back if that revision is unreadable, deleted, unavailable,
+missing a successful expansion, or doesn't match. Each hit returns the
+exact `revision` that matched. Keep the instance, expression, and cutoff
+unchanged when paging.
+
+~~~~ graphql
+query SearchNotes($slug: String!, $asOf: DateTime!, $after: String) {
+  localInstanceBySlug(slug: $slug) {
+    searchObjects(
+      expression: {
+        contains: {
+          path: ["https://www.w3.org/ns/activitystreams#content"]
+          text: "hello world"
+        }
+      }
+      asOf: $asOf
+      first: 20
+      after: $after
+    ) {
+      totalCount
+      pageInfo { endCursor hasNextPage }
+      edges { node { revision { sequence resource { id iri } } } }
+    }
+  }
+}
+~~~~
+
+These fields require instance membership or site administrator access.
+Administrators do not need membership, but results are still limited to
+the selected instance. `resourceEvidence(id:)` reports whether the
+resource is owned locally and, if available, the latest readable inbound
+delivery and the sequence it preserved. `activityDelivery(id:)` reads
+the delivery separately.
+
+
 Login mail and shutdown
 -----------------------
 
