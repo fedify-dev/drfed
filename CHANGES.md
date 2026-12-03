@@ -191,6 +191,17 @@ To be released.
     extension values, with the standard properties their keys stand for,
     their types and their IRI references.
     [[#153], [#177] by ChanHaeng Lee\]
+ -  Added the `@drfed/search-query` package, which parses object search
+    query text into a checked expression tree.  `queryParser` reports an
+    error for invalid query text, and `checkExpression()` checks a tree built
+    in code against the same rules.  [[#139], [#191]]
+ -  Added `compileExpression()` in `@drfed/models/search-query-compiler`,
+    which turns a checked search expression into a SQL predicate over one
+    expanded JSON-LD document.  The caller still selects revisions and
+    enforces authorization.  [[#139], [#191]]
+ -  Added `toGraphQLInput()` in `@drfed/graphql/search-expression-wire`,
+    which encodes a checked search expression as the value of a GraphQL
+    `SearchExpressionInput` variable.  [[#139], [#191]]
  -  Added `validateDocument()` in `@drfed/models/document` for parsed
     ActivityStreams documents. It returns structured errors and compatibility
     warnings with original nested field and list-entry paths, preserves custom
