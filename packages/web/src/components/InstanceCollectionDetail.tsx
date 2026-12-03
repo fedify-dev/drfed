@@ -20,7 +20,7 @@ import { For, Show } from "solid-js";
 import { createFragment } from "solid-relay";
 
 import { actorLabel } from "~/label.ts";
-import { instanceResourceHref } from "~/resource.ts";
+import { type InstanceSearchParams, instanceResourceHref } from "~/resource.ts";
 
 import type { InstanceCollectionDetail_collection$key } from "./__generated__/InstanceCollectionDetail_collection.graphql.ts";
 
@@ -36,6 +36,7 @@ export function InstanceCollectionDetail(props: {
   $collection: InstanceCollectionDetail_collection$key;
   slug: string;
   view: string;
+  objectSearch: InstanceSearchParams;
 }) {
   const collection = createFragment(
     graphql`
@@ -114,6 +115,8 @@ export function InstanceCollectionDetail(props: {
                             props.slug,
                             node.id,
                             props.view,
+                            undefined,
+                            props.objectSearch,
                           )}
                         >
                           {node.iri}

@@ -16,16 +16,28 @@
 
 import { toGraphQLInput } from "@drfed/graphql/search-expression-wire";
 import { queryParser } from "@drfed/search-query";
-import { A } from "@solidjs/router";
+import { A, useSearchParams } from "@solidjs/router";
 import { graphql } from "relay-runtime";
-import { ErrorBoundary, For, Show, Suspense, createSignal } from "solid-js";
+import {
+  ErrorBoundary,
+  For,
+  Show,
+  Suspense,
+  createEffect,
+  createSignal,
+  on,
+} from "solid-js";
 import {
   type PreloadedQuery,
   createPreloadedQuery,
   createQueryLoader,
 } from "solid-relay";
 
-import { instanceResourceHref } from "~/resource.ts";
+import {
+  INSTANCE_QUERY_PARAM,
+  type InstanceSearchParams,
+  instanceResourceHref,
+} from "~/resource.ts";
 
 import type { InstanceObjectSearchQuery } from "./__generated__/InstanceObjectSearchQuery.graphql.ts";
 import { LoadingIndicator } from "./LoadingIndicator.tsx";
@@ -61,30 +73,76 @@ const searchQuery = graphql`
 
 /** @returns A plain query form and links to exact matched revisions. */
 export function InstanceObjectSearch(props: { slug: string; view: string }) {
+  const [search, setSearch] = useSearchParams<InstanceSearchParams>();
   const [reference, load, dispose] =
     createQueryLoader<InstanceObjectSearchQuery>(searchQuery);
+  const [draft, setDraft] = createSignal("");
   const [syntaxError, setSyntaxError] = createSignal<string>();
+  const text = () => {
+    const query = search[INSTANCE_QUERY_PARAM];
+    return typeof query === "string" ? query : "";
+  };
+  const cutoff = () => search.asOf;
 
-  function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
-    event.preventDefault();
-    const text = new FormData(event.currentTarget).get("query");
-    if (typeof text !== "string" || text.trim() === "") {
+  createEffect(
+    on([text, cutoff, () => props.slug], ([query, asOf, slug]) => {
+      setDraft(query);
+      setSyntaxError();
       dispose();
+      if (query.trim() === "") return;
+
+      const parsed = queryParser.run(query);
+      if (parsed.isError) {
+        setSyntaxError(parsed.error);
+        return;
+      }
+      if (asOf === undefined) {
+        // A link with only q starts a new search. Pin its cutoff in place.
+        setSearch({ asOf: new Date().toISOString() }, { replace: true });
+        return;
+      }
+      const instant = typeof asOf === "string" ? new Date(asOf) : undefined;
+      if (
+        instant === undefined ||
+        !Number.isFinite(instant.getTime()) ||
+        instant.toISOString() !== asOf
+      ) {
+        setSyntaxError(
+          "Invalid search cutoff. Submit the query to search again.",
+        );
+        return;
+      }
+      load({
+        slug,
+        asOf: instant.toISOString(),
+        expression: toGraphQLInput(parsed.result),
+      });
+    }),
+  );
+
+  function submit(event: SubmitEvent) {
+    event.preventDefault();
+    const query = draft();
+    if (query.trim() === "") {
       setSyntaxError("Enter a search query.");
       return;
     }
-    const parsed = queryParser.run(text);
+    const parsed = queryParser.run(query);
     if (parsed.isError) {
-      dispose();
       setSyntaxError(parsed.error);
       return;
     }
-    setSyntaxError();
-    load({
-      slug: props.slug,
+    // Solid Router merges these values via URLSearchParams, preserving view.
+    setSearch({
+      [INSTANCE_QUERY_PARAM]: query,
       asOf: new Date().toISOString(),
-      expression: toGraphQLInput(parsed.result),
     });
+  }
+
+  function clear() {
+    setDraft("");
+    setSyntaxError();
+    setSearch({ [INSTANCE_QUERY_PARAM]: undefined, asOf: undefined });
   }
 
   return (
@@ -98,6 +156,8 @@ export function InstanceObjectSearch(props: { slug: string; view: string }) {
               id="object-search-query"
               name="query"
               type="search"
+              value={draft()}
+              onInput={(event) => setDraft(event.currentTarget.value)}
               placeholder={
                 '.<https://www.w3.org/ns/activitystreams#content> ~= "hello"'
               }
@@ -112,6 +172,11 @@ export function InstanceObjectSearch(props: { slug: string; view: string }) {
           <button type="submit" class={styles.resourceButton}>
             Search
           </button>
+          <Show when={text() !== ""}>
+            <button type="button" class={styles.resourceButton} onClick={clear}>
+              Clear
+            </button>
+          </Show>
         </div>
         <p id="object-search-help">
           Searches object revisions as of the time you submit.
@@ -138,6 +203,7 @@ export function InstanceObjectSearch(props: { slug: string; view: string }) {
                 query={query}
                 slug={props.slug}
                 view={props.view}
+                objectSearch={search}
               />
             </Suspense>
           </ErrorBoundary>
@@ -151,6 +217,7 @@ function SearchResults(props: {
   query: PreloadedQuery<InstanceObjectSearchQuery>;
   slug: string;
   view: string;
+  objectSearch: InstanceSearchParams;
 }) {
   const data = createPreloadedQuery(searchQuery, () => props.query);
   return (
@@ -173,6 +240,7 @@ function SearchResults(props: {
                       revision.resource.id,
                       props.view,
                       revision.sequence,
+                      props.objectSearch,
                     )}
                   >
                     {revision.resource.iri} — revision {revision.sequence}
