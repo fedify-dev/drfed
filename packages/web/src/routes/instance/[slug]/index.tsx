@@ -23,8 +23,8 @@ import {
   revalidate,
   useSearchParams,
 } from "@solidjs/router";
-import { graphql } from "relay-runtime";
-import { ErrorBoundary, For, Show, Suspense } from "solid-js";
+import { fetchQuery, graphql } from "relay-runtime";
+import { ErrorBoundary, For, Show, Suspense, createSignal } from "solid-js";
 import {
   createPreloadedQuery,
   loadQuery,
@@ -111,6 +111,31 @@ export const route = {
 } satisfies RouteDefinition;
 
 export default function InstanceDetailPage(props: RouteSectionProps) {
+  const environment = useRelayEnvironment();
+  const [retrying, setRetrying] = createSignal(false);
+  // A failed response is stored like any other, and the preload's
+  // store-or-network policy would hand it back without a request.  Fetch
+  // the instance again first, so that the preload reads the new response.
+  const retry = async (reset: () => void) => {
+    const { slug } = props.params;
+    if (slug !== undefined) {
+      setRetrying(true);
+      try {
+        await fetchQuery<InstanceDetailQuery>(
+          environment(),
+          instanceDetailQuery,
+          { slug },
+          { fetchPolicy: "network-only" },
+        ).toPromise();
+      } catch {
+        // The preload reports the failure again.
+      } finally {
+        setRetrying(false);
+      }
+      void revalidate(loadInstanceDetailQuery.keyFor(slug));
+    }
+    reset();
+  };
   return (
     <ErrorBoundary
       fallback={(_, reset) => (
@@ -122,15 +147,10 @@ export default function InstanceDetailPage(props: RouteSectionProps) {
             Could not load the instance.{" "}
             <button
               type="button"
-              onClick={() => {
-                const { slug } = props.params;
-                if (slug !== undefined) {
-                  void revalidate(loadInstanceDetailQuery.keyFor(slug));
-                }
-                reset();
-              }}
+              disabled={retrying()}
+              onClick={() => void retry(reset)}
             >
-              Retry
+              {retrying() ? "Retrying…" : "Retry"}
             </button>
           </p>
         </main>
