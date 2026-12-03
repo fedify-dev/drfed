@@ -21,8 +21,10 @@ Search objects
 On the same instance page, enter an expression in **Search objects** and
 select **Search**. Search always checks objects in the selected instance,
 even when **Activities** or **Collections** is open. It uses the time you
-submit the query as the cutoff. The page shows up to 20 matches. If there
-are more, narrow the query.
+submit the query as the cutoff. The page address keeps the query and cutoff,
+so returning from a matched revision restores the search. Select **Clear**
+to remove the search from the address. The page shows up to 20 matches. If
+there are more, narrow the query.
 
 Find objects whose `content` contains a phrase:
 

@@ -23,7 +23,7 @@ import {
 } from "solid-js";
 import { useRelayEnvironment } from "solid-relay";
 
-import { instanceResourceHref } from "~/resource.ts";
+import { type InstanceSearchParams, instanceResourceHref } from "~/resource.ts";
 
 import type { InstanceResourceLinksQuery } from "./__generated__/InstanceResourceLinksQuery.graphql.ts";
 
@@ -47,7 +47,11 @@ const linksQuery = graphql`
 
 /** @returns A document viewer boundary that checks related links in batches. */
 export function InstanceResourceLinks(
-  props: ParentProps<{ slug: string; view: string }>,
+  props: ParentProps<{
+    slug: string;
+    view: string;
+    objectSearch: InstanceSearchParams;
+  }>,
 ) {
   const environment = useRelayEnvironment();
   const [inScope, setInScope] = createSignal<ReadonlySet<string>>(new Set());
@@ -99,7 +103,13 @@ export function InstanceResourceLinks(
         },
         href: (id, sequence) =>
           inScope().has(id)
-            ? instanceResourceHref(props.slug, id, props.view, sequence)
+            ? instanceResourceHref(
+                props.slug,
+                id,
+                props.view,
+                sequence,
+                props.objectSearch,
+              )
             : undefined,
       }}
     >

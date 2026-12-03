@@ -7,5 +7,6 @@ links:
     objects, and collections without opening an actor first. An activity's
     page links to the deliveries the instance sent it in, and a collection
     without saved revisions shows its owner and members. Search objects in
-    the selected instance and open the exact revision that matched.
+    the selected instance and open the exact revision that matched. The page
+    address keeps the search and its cutoff when you return from a revision.
     [[#139], [#191]]

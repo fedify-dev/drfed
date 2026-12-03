@@ -34,7 +34,13 @@ import { resourceView } from "~/components/InstanceResources.tsx";
 import { LoadingIndicator } from "~/components/LoadingIndicator.tsx";
 import { ResourceRevision } from "~/components/ResourceRevision.tsx";
 import { ResourceTimelineEntries } from "~/components/ResourceTimeline.tsx";
-import { WORDING, instanceResourceHref, parseSequence } from "~/resource.ts";
+import {
+  type InstanceSearchParams,
+  WORDING,
+  instanceBrowseParams,
+  instanceResourceHref,
+  parseSequence,
+} from "~/resource.ts";
 
 import type { InstanceResourceHistory_query$key } from "./__generated__/InstanceResourceHistory_query.graphql.ts";
 import type { InstanceResourcePageQuery } from "./__generated__/InstanceResourcePageQuery.graphql.ts";
@@ -96,7 +102,9 @@ const resourceQuery = graphql`
 `;
 
 export default function InstanceResourcePage(props: RouteSectionProps) {
-  const [search] = useSearchParams<{ view?: string; revision?: string }>();
+  const [search] = useSearchParams<
+    InstanceSearchParams & { view?: string; revision?: string }
+  >();
   const slug = () => props.params.slug ?? "";
   const view = () => resourceView(search.view);
   const target = createMemo(() => {
@@ -108,7 +116,7 @@ export default function InstanceResourcePage(props: RouteSectionProps) {
       <Title>Resource — DrFed</Title>
       <A
         class={styles.backLink}
-        href={`/instance/${encodeURIComponent(slug())}?view=${view()}`}
+        href={`/instance/${encodeURIComponent(slug())}?${instanceBrowseParams(view(), search)}`}
       >
         ← Instance resources
       </A>
@@ -123,6 +131,7 @@ export default function InstanceResourcePage(props: RouteSectionProps) {
                 id={resource.id}
                 view={view()}
                 revision={search.revision}
+                objectSearch={search}
               />
             </Suspense>
           </ErrorBoundary>
@@ -137,6 +146,7 @@ function ScopedHistory(props: {
   id: string;
   view: string;
   revision: string | undefined;
+  objectSearch: InstanceSearchParams;
 }) {
   const sequence = () =>
     props.revision === undefined ? undefined : parseSequence(props.revision);
@@ -151,12 +161,18 @@ function ScopedHistory(props: {
     }),
   );
   const href = (revision?: number) =>
-    instanceResourceHref(props.slug, props.id, props.view, revision);
-  const deliveryHref = (delivery: string) =>
-    `/instance/${encodeURIComponent(props.slug)}?${new URLSearchParams({
-      view: props.view,
-      delivery,
-    })}#delivery-observation`;
+    instanceResourceHref(
+      props.slug,
+      props.id,
+      props.view,
+      revision,
+      props.objectSearch,
+    );
+  const deliveryHref = (delivery: string) => {
+    const params = instanceBrowseParams(props.view, props.objectSearch);
+    params.set("delivery", delivery);
+    return `/instance/${encodeURIComponent(props.slug)}?${params}#delivery-observation`;
+  };
   const evidence = () => data()?.localInstanceBySlug?.resourceEvidence;
 
   return (
@@ -267,6 +283,7 @@ function ScopedHistory(props: {
                               $collection={collection()}
                               slug={props.slug}
                               view={props.view}
+                              objectSearch={props.objectSearch}
                             />
                           )}
                         </Show>
@@ -280,7 +297,11 @@ function ScopedHistory(props: {
                   }
                 >
                   {(revision) => (
-                    <InstanceResourceLinks slug={props.slug} view={props.view}>
+                    <InstanceResourceLinks
+                      slug={props.slug}
+                      view={props.view}
+                      objectSearch={props.objectSearch}
+                    >
                       <ResourceRevision
                         $revision={revision}
                         head={revision.sequence === head()}
