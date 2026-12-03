@@ -31,6 +31,7 @@ import {
   resources,
   revisionAddressing,
   revisionReceipts,
+  revisionRelations,
 } from "@drfed/models/schema";
 import { type Uuid, validateUuid } from "@drfed/models/uuid";
 import {
@@ -135,6 +136,264 @@ const evidencedReceipts = alias(revisionReceipts, "evidenced_receipts");
 const receiptDeliveries = alias(activityDeliveries, "receipt_deliveries");
 const evidencedHeads = alias(resourceHeads, "evidenced_heads");
 const listedRevisions = alias(resourceRevisions, "listed_revisions");
+
+const associated = alias(resources, "associated_resource");
+const associatedOwner = alias(actors, "associated_owner");
+const associatedOwnerResource = alias(resources, "associated_owner_resource");
+const associatedRevisions = alias(resourceRevisions, "associated_revisions");
+const associatedRelations = alias(revisionRelations, "associated_relations");
+const associatedReceipts = alias(revisionReceipts, "associated_receipts");
+const associatedDeliveries = alias(activityDeliveries, "associated_deliveries");
+const requestedInstance = alias(instances, "requested_instance");
+
+const canReadInstance = (viewer: Viewer, instanceId: Uuid): SQL => sql`exists (
+  select 1 from ${instances} ${requestedInstance}
+  where ${requestedInstance.id} = ${instanceId}
+    and ${viewableInstance(viewer, requestedInstance.id)}
+)`;
+
+// PostgreSQL rounds timestamp inputs to microseconds. Round down so an
+// observation just after a sub-microsecond cutoff cannot qualify.
+const storedObservationCutoff = (cutoff: Temporal.Instant): string =>
+  cutoff
+    .round({ smallestUnit: "microsecond", roundingMode: "floor" })
+    .toString();
+
+// These conditions share the resource and revision aliases bound by callers.
+const typedOwner = sql`case ${associated.kind}
+  when 'activity' then (
+    select ${activities.actorId} from ${activities}
+    where ${activities.id} = ${associated.id}
+  )
+  when 'object' then (
+    select ${objects.actorId} from ${objects}
+    where ${objects.id} = ${associated.id}
+  )
+  when 'collection' then (
+    select ${collections.ownerActorId} from ${collections}
+    where ${collections.id} = ${associated.id}
+  )
+end`;
+
+const localTypedOwner = (instanceId?: Uuid): SQL => sql`exists (
+  select 1 from ${actors} ${associatedOwner}
+  where ${associatedOwner.localId} is not null
+    and ${associatedOwner.id} = ${typedOwner}
+    ${instanceId == null ? sql.empty() : sql`and ${associatedOwner.instanceId} = ${instanceId}`}
+)`;
+
+const localRevisionOwner = (instanceId: Uuid): SQL => sql`(
+  ${associatedRevisions.capture} = 'local'
+  and ${typedOwner} is null
+  and exists (
+    select 1 from ${revisionRelations} ${associatedRelations}
+    join ${resources} ${associatedOwnerResource}
+      on ${associatedOwnerResource.iri} = ${associatedRelations.targetIri}
+    join ${actors} ${associatedOwner}
+      on ${associatedOwner.id} = ${associatedOwnerResource.id}
+    where ${associatedRelations.revisionId} = ${associatedRevisions.id}
+      and ${associatedRelations.representation} = 'reference'
+      and ${associatedRelations.property} = case ${associated.kind}
+        when 'activity' then 'actor'
+        when 'object' then 'attributedTo'
+      end
+      and ${associatedOwner.localId} is not null
+      and ${associatedOwner.instanceId} = ${instanceId}
+  )
+)`;
+
+const inboundReceipt = (instanceId: Uuid, cutoff?: string): SQL =>
+  sql`exists (
+    select 1 from ${revisionReceipts} ${associatedReceipts}
+    join ${activityDeliveries} ${associatedDeliveries}
+      on ${associatedDeliveries.id} = ${associatedReceipts.deliveryId}
+    where ${associatedReceipts.revisionId} = ${associatedRevisions.id}
+      and ${associatedDeliveries.direction} = 'inbound'
+      and ${associatedDeliveries.instanceId} = ${instanceId}
+      ${cutoff == null ? sql.empty() : sql`and ${associatedDeliveries.created} <= ${cutoff}::timestamptz`}
+  )`;
+
+/** @returns Whether the same local ownership rule used by association matches. */
+export function resourceOwnedByInstance(instanceId: Uuid, id: SQLWrapper): SQL {
+  return resourceAssociation(instanceId, id, false);
+}
+
+/**
+ * Restricts canonical resources to those owned or preserved by the requested
+ * instance. Independent of viewer access and revision selection: callers
+ * must still authorize the resulting resource or revision.
+ * @returns The condition on a resource ID in the outer query.
+ */
+export function associatedResource(instanceId: Uuid, id: SQLWrapper): SQL {
+  return resourceAssociation(instanceId, id, true);
+}
+
+function resourceAssociation(
+  instanceId: Uuid,
+  id: SQLWrapper,
+  includeReceipts: boolean,
+): SQL {
+  return sql`exists (
+    select 1 from ${resources} ${associated}
+    where ${associated.id} = ${id}
+      and ${associated.kind} in ('activity', 'object', 'collection')
+      and (
+        ${localTypedOwner(instanceId)}
+        or exists (
+          select 1 from ${resourceRevisions} ${associatedRevisions}
+          where ${associatedRevisions.resourceId} = ${associated.id}
+            and (${localRevisionOwner(instanceId)}${includeReceipts ? sql` or ${inboundReceipt(instanceId)}` : sql.empty()})
+        )
+      )
+  )`;
+}
+
+/** @returns Whether DrFed has local ownership or a local save for the resource. */
+export function locallyOriginatedResource(id: SQLWrapper): SQL {
+  return sql`exists (
+    select 1 from ${resources} ${associated}
+    where ${associated.id} = ${id} and (
+      ${localTypedOwner()}
+      or exists (
+        select 1 from ${resourceRevisions} ${associatedRevisions}
+        where ${associatedRevisions.resourceId} = ${associated.id}
+          and ${associatedRevisions.capture} = 'local'
+      )
+    )
+  )`;
+}
+
+/**
+ * Matches only the readable state of an object evidenced in the requested
+ * local instance at the inclusive cutoff. Select by sequence before applying
+ * readability, document predicates, or pagination; never fall back.
+ * Includes readable deletion and unavailable markers so callers can
+ * distinguish them from a snapshot.
+ * @returns A condition for a scoped point lookup on the outer revision row.
+ *          For bulk selection, use {@link selectReadableAsOfObjects}.
+ */
+export function readableAsOfObjectRevision(
+  viewer: Viewer,
+  instanceId: Uuid,
+  cutoff: Temporal.Instant,
+  revision: Pick<typeof resourceRevisions, "id" | "resourceId">,
+): SQL {
+  const storedCutoff = storedObservationCutoff(cutoff);
+  return sql`(
+    ${canReadInstance(viewer, instanceId)}
+    and ${revision.id} = (
+      select ${associatedRevisions.id}
+      from ${resourceRevisions} ${associatedRevisions}
+      join ${resources} ${associated}
+        on ${associated.id} = ${associatedRevisions.resourceId}
+      where ${associatedRevisions.resourceId} = ${revision.resourceId}
+        and ${associated.kind} = 'object'
+        and (
+          (
+            ${associatedRevisions.created} <= ${storedCutoff}::timestamptz
+            and (${localTypedOwner(instanceId)} or ${localRevisionOwner(instanceId)})
+          )
+          or ${inboundReceipt(instanceId, storedCutoff)}
+        )
+      order by ${associatedRevisions.sequence} desc
+      limit 1
+    )
+    and ${readableRevision(viewer, revision.id)}
+  )`;
+}
+
+/**
+ * Selects one evidenced state per object for bulk search in a local instance.
+ * The cutoff is inclusive: local revisions use storage time; inbound receipts
+ * use request arrival. The highest eligible sequence wins before readability
+ * is applied. A readable whiteout or unavailable marker remains the selected
+ * state, so document filters on the returned relation never cause fallback.
+ * @returns A relation of authorized revision IDs, resource IDs, and state kinds.
+ *          Callers can join expansions and apply document filters to it.
+ */
+export function selectReadableAsOfObjects(
+  viewer: Viewer,
+  instanceId: Uuid,
+  cutoff: Temporal.Instant,
+) {
+  const storedCutoff = storedObservationCutoff(cutoff);
+  const actorInInstance = sql`${associatedOwner.instanceId} = ${instanceId}
+    and ${associatedOwner.localId} is not null`;
+  const objectResource = sql`${associated.id} = ${associatedRevisions.resourceId}
+    and ${associated.kind} = 'object'`;
+  const candidate = sql`${associatedRevisions.id}, ${associatedRevisions.resourceId},
+    ${associatedRevisions.sequence}`;
+
+  // Start from instance evidence rather than probing the history of every
+  // revision in the store. Use the earliest evidence for the winning revision
+  // so a repeat receipt does not move it to a later page position.
+  const selected = sql`(
+    select distinct on (evidence.resource_id) evidence.id, evidence.observed
+    from (
+      select ${candidate}, ${associatedRevisions.created} as observed
+      from ${actors} ${associatedOwner}
+      join ${objects} on ${objects.actorId} = ${associatedOwner.id}
+      join ${resourceRevisions} ${associatedRevisions}
+        on ${associatedRevisions.resourceId} = ${objects.id}
+      join ${resources} ${associated} on ${objectResource}
+      where ${actorInInstance}
+        and ${associatedRevisions.created} <= ${storedCutoff}::timestamptz
+
+      union all
+
+      select ${candidate}, ${associatedRevisions.created} as observed
+      from ${actors} ${associatedOwner}
+      join ${resources} ${associatedOwnerResource}
+        on ${associatedOwnerResource.id} = ${associatedOwner.id}
+      join ${revisionRelations} ${associatedRelations}
+        on ${associatedRelations.targetIri} = ${associatedOwnerResource.iri}
+      join ${resourceRevisions} ${associatedRevisions}
+        on ${associatedRevisions.id} = ${associatedRelations.revisionId}
+      join ${resources} ${associated} on ${objectResource}
+      where ${actorInInstance}
+        and ${associatedRelations.property} = 'attributedTo'
+        and ${associatedRelations.representation} = 'reference'
+        and ${associatedRevisions.capture} = 'local'
+        and ${associatedRevisions.created} <= ${storedCutoff}::timestamptz
+        and not exists (
+          select 1 from ${objects} where ${objects.id} = ${associated.id}
+        )
+
+      union all
+
+      select ${candidate}, ${associatedDeliveries.created} as observed
+      from ${activityDeliveries} ${associatedDeliveries}
+      join ${revisionReceipts} ${associatedReceipts}
+        on ${associatedReceipts.deliveryId} = ${associatedDeliveries.id}
+      join ${resourceRevisions} ${associatedRevisions}
+        on ${associatedRevisions.id} = ${associatedReceipts.revisionId}
+      join ${resources} ${associated} on ${objectResource}
+      where ${associatedDeliveries.instanceId} = ${instanceId}
+        and ${associatedDeliveries.direction} = 'inbound'
+        and ${associatedDeliveries.created} <= ${storedCutoff}::timestamptz
+    ) evidence
+    order by evidence.resource_id, evidence.sequence desc, evidence.observed
+  ) selected`;
+
+  return viewer.db
+    .select({
+      id: resourceRevisions.id,
+      resourceId: resourceRevisions.resourceId,
+      kind: resourceRevisions.kind,
+      observed: sql<Temporal.Instant>`selected.observed`
+        .mapWith(resourceRevisions.created)
+        .as("observed"),
+    })
+    .from(resourceRevisions)
+    .innerJoin(selected, sql`selected.id = ${resourceRevisions.id}`)
+    .where(
+      and(
+        canReadInstance(viewer, instanceId),
+        readableRevision(viewer, resourceRevisions.id),
+      ),
+    )
+    .as("readable_as_of_objects");
+}
 
 const remoteActivity = (id: SQLWrapper): SQL => sql`exists (
   select 1 from ${activities} ${remoteActivities}

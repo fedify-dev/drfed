@@ -149,6 +149,10 @@ export default defineConfig({
         items: [
           { text: "Self-hosting", link: "/manual/self-hosting" },
           { text: "Configuration", link: "/manual/configuration" },
+          {
+            text: "Browse and search resources",
+            link: "/manual/browsing-resources",
+          },
         ],
       },
       {

@@ -78,6 +78,18 @@
       "types": "./dist/readable.d.mts",
       "default": "./dist/readable.mjs"
     },
+    "./search-objects": {
+      "types": "./dist/search-objects.d.mts",
+      "default": "./dist/search-objects.mjs"
+    },
+    "./search-expression-transport": {
+      "types": "./dist/search-expression-transport.d.mts",
+      "default": "./dist/search-expression-transport.mjs"
+    },
+    "./search-expression-wire": {
+      "types": "./dist/search-expression-wire.d.mts",
+      "default": "./dist/search-expression-wire.mjs"
+    },
     "./activity-delivery": {
       "types": "./dist/activity-delivery/entry.d.mts",
       "default": "./dist/activity-delivery/entry.mjs"
@@ -98,6 +110,9 @@
       "src/schema.ts",
       "src/object.ts",
       "src/readable.ts",
+      "src/search-objects.ts",
+      "src/search-expression-transport.ts",
+      "src/search-expression-wire.ts",
       "src/activity-delivery/entry.ts"
     ],
     "dts": {
@@ -120,6 +135,7 @@
   "dependencies": {
     "@drfed/federation": "workspace:*",
     "@drfed/models": "workspace:*",
+    "@drfed/search-query": "workspace:*",
     "@faker-js/faker": "catalog:",
     "@fedify/uri-template": "^2.3.1",
     "@fedify/fedify": "catalog:",

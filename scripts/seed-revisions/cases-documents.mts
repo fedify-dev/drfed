@@ -206,7 +206,54 @@ const multipleChoicePoll: SeedCase = async ({ writer }) => {
   };
 };
 
+// The ActivityStreams context makes `orderedItems` the list form of
+// `as:items`, which keeps its members inside `@list` when the document is
+// expanded, and a list may hold a list.  The common write saves no
+// collections and refuses lists elsewhere,
+// so the revision is appended directly, as in case 6, with the attribution
+// that places it in workspace A.
+const listedItems: SeedCase = async ({ db, alice }) => {
+  const reading = await ensureResource(
+    db,
+    `${alice.actorIri}/seed/${uuidV7()}`,
+  );
+  await appendResourceRevision(db, {
+    resourceId: reading.id,
+    resourceKind: "object",
+    expectedRevisionId: null,
+    kind: "snapshot",
+    capture: "local",
+    document: {
+      "@context": AS,
+      id: reading.iri,
+      type: "Note",
+      attributedTo: alice.actorIri,
+      content: "A note with listed items",
+      orderedItems: [
+        { type: "Note", content: "Listed needle one" },
+        { "@list": [{ type: "Note", content: "Listed needle two" }] },
+      ],
+    },
+    relations: [
+      {
+        property: "attributedTo",
+        path: null,
+        representation: "reference",
+        targetIri: alice.actorIri,
+      },
+    ],
+  });
+  return {
+    number: 29,
+    title:
+      "A Note whose orderedItems list holds a Note and a nested list; " +
+      "searching as:items/as:content for “listed needle” finds it",
+    resources: [labelled("Note", reading)],
+  };
+};
+
 export const POLL_CASES: readonly SeedCase[] = [
   editedSingleChoicePoll,
   multipleChoicePoll,
+  listedItems,
 ];

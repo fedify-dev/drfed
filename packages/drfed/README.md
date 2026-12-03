@@ -350,10 +350,10 @@ Testing npm installation
 ------------------------
 
 From the repository root, run `mise run test:packaging` to build and pack the
-five packages, then install their tarballs with npm in temporary local
+release package set, then install their tarballs with npm in temporary local
 and global prefixes outside the checkout.  The check uses a separate npm cache
 and empty npm configuration files, omits development dependencies, and disables
-installation scripts.  It needs network access to the public npm registry for
+installation scripts. It needs network access to the public npm registry for
 external dependencies.
 
 The check verifies packed entry points, migrations and all 20 completion
@@ -365,7 +365,7 @@ database-backed GraphQL request after initial migration, and a restart with
 `--no-migrate` using the same PGlite directory.  It removes
 the temporary installations and databases after stopping their servers.
 
-All five tarballs are supplied to each install together so unpublished
+All tarballs are supplied to each install together so unpublished
 workspace versions can be tested.  The check covers combined and standalone
 frontend SSR, assets, login confirmation and session cookies. It does not cover
 installing only the facade from the registry or upgrading an older release.

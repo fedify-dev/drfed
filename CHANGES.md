@@ -18,6 +18,13 @@ To be released.
     Public activity that embeds content addressed to particular recipients,
     even inside an extension value, is not served. Existing IRIs do not change.
     [[#153], [#177] by ChanHaeng Lee\]
+ -  Added a resource browser to local instance pages. Browse activities,
+    objects, and collections without opening an actor first. An activity's
+    page links to the deliveries the instance sent it in, and a collection
+    without saved revisions shows its owner and members. Search objects in
+    the selected instance and open the exact revision that matched. The page
+    address keeps the search and its cutoff when you return from a revision.
+    [[#139], [#191]]
  -  Added immutable document histories for local object creation and accepted
     incoming Create activities. Database upgrades retain existing object and
     activity documents, including those of deleted objects. Back up and stop
@@ -47,6 +54,7 @@ To be released.
 [#134]: https://github.com/fedify-dev/drfed/issues/134
 [#135]: https://github.com/fedify-dev/drfed/issues/135
 [#137]: https://github.com/fedify-dev/drfed/pull/137
+[#139]: https://github.com/fedify-dev/drfed/issues/139
 [#150]: https://github.com/fedify-dev/drfed/issues/150
 [#153]: https://github.com/fedify-dev/drfed/issues/153
 [#155]: https://github.com/fedify-dev/drfed/issues/155
@@ -56,6 +64,7 @@ To be released.
 [#183]: https://github.com/fedify-dev/drfed/issues/183
 [#184]: https://github.com/fedify-dev/drfed/pull/184
 [#185]: https://github.com/fedify-dev/drfed/pull/185
+[#191]: https://github.com/fedify-dev/drfed/pull/191
 
 ### CLIs
 
@@ -100,6 +109,10 @@ To be released.
     hidden. `Actor.objects` takes a `filter` whose `includeDeleted` lists
     deleted objects too, and `Object.deleted` tells when one was deleted.
     [[#154], [#182] by Chanhaeng Lee, Hyeonseo Kim\]
+ -  Added instance-scoped resource lists and lookups, ownership and inbound
+    delivery evidence, the deliveries an instance sent an activity in, and
+    `LocalInstance.searchObjects`. Search takes a cutoff and returns the
+    exact revisions that matched. [[#139], [#191]]
  -  Fixed `Resource.detail` to return `null` without a field error when the
     resource has no corresponding detail record.
     [[#150], [#164] by Hong Minhee\]
@@ -182,6 +195,17 @@ To be released.
     extension values, with the standard properties their keys stand for,
     their types and their IRI references.
     [[#153], [#177] by ChanHaeng Lee\]
+ -  Added the `@drfed/search-query` package, which parses object search
+    query text into a checked expression tree.  `queryParser` reports an
+    error for invalid query text, and `checkExpression()` checks a tree built
+    in code against the same rules.  [[#139], [#191]]
+ -  Added `compileExpression()` in `@drfed/models/search-query-compiler`,
+    which turns a checked search expression into a SQL predicate over one
+    expanded JSON-LD document.  The caller still selects revisions and
+    enforces authorization.  [[#139], [#191]]
+ -  Added `toGraphQLInput()` in `@drfed/graphql/search-expression-wire`,
+    which encodes a checked search expression as the value of a GraphQL
+    `SearchExpressionInput` variable.  [[#139], [#191]]
  -  Added `validateDocument()` in `@drfed/models/document` for parsed
     ActivityStreams documents. It returns structured errors and compatibility
     warnings with original nested field and list-entry paths, preserves custom

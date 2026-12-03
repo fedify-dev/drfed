@@ -16,6 +16,7 @@
     "types": ["vite/client"],
     "isolatedModules": true,
     "paths": {
+      "@drfed/search-query": ["../search-query/src/index.ts"],
       "~/*": ["./src/*"]
     }
   }

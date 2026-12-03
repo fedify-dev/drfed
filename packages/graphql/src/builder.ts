@@ -17,6 +17,7 @@
 import { type Database, normalizeEmail, relations } from "@drfed/models";
 import { type Account, type Session, instances } from "@drfed/models/schema";
 import type { Uuid } from "@drfed/models/uuid";
+import type { AbsoluteIri } from "@drfed/search-query";
 import type { Federation } from "@fedify/fedify";
 import { Template } from "@fedify/uri-template";
 import SchemaBuilder, { type ObjectRef } from "@pothos/core";
@@ -107,6 +108,8 @@ export interface SchemaTypes {
   Context: UserContext;
   Scalars: {
     JSON: { Input: unknown; Output: unknown };
+    IRI: { Input: AbsoluteIri; Output: AbsoluteIri };
+    SearchInstant: { Input: Temporal.Instant; Output: Temporal.Instant };
     DateTime: {
       Input: Temporal.Instant;
       Output: Temporal.Instant;
