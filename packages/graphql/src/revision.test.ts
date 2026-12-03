@@ -2317,6 +2317,127 @@ it("reports local ownership and exact delivery evidence only in the requested in
   });
 });
 
+// Regression test for
+// https://github.com/fedify-dev/drfed/pull/191#discussion_r4777447176:
+// a sent local activity's details must show the deliveries it was sent in.
+it("lists the deliveries this instance sent an activity in", async () => {
+  await withWriter(async ({ harness: { db }, account, auth, query }) => {
+    const other = await seedWorkspace(db);
+    await db.insert(schema.instanceMembers).values({
+      accountId: account.id,
+      instanceId: other,
+      accepted: created,
+      created,
+    });
+    const createdObject = await query(
+      `mutation Create($actor: ID!, $addressing: AddressingInput!) {
+        createObject(actor: $actor, contentHtml: "<p>Sent</p>", addressing: $addressing) {
+          ... on Object { uuid }
+        }
+      }`,
+      {
+        actor: globalId("Actor", localActorId),
+        addressing: { to: [PUBLIC_IRI] },
+      },
+      auth,
+    );
+    assert.equal(
+      createdObject.errors,
+      undefined,
+      JSON.stringify(createdObject.errors),
+    );
+    assert.ok(createdObject.data);
+    const objectId: Uuid = createdObject.data.createObject.uuid;
+    const activity = await db.query.activities.findFirst({
+      where: { objectId },
+      with: { resource: { columns: { iri: true } } },
+    });
+    assert.ok(activity?.resource);
+    const activityIri = activity.resource.iri;
+    const at = (second: number) =>
+      Temporal.Instant.from(`2026-09-01T00:00:0${second}Z`);
+    const outbound = async (
+      values: Partial<typeof schema.activityDeliveries.$inferInsert> & {
+        created: Temporal.Instant;
+      },
+    ) => {
+      const id = uuidV7();
+      await db.insert(schema.activityDeliveries).values({
+        id,
+        instanceId: localInstanceId,
+        actorId: localActorId,
+        direction: "outbound",
+        status: "sent",
+        statusCode: 202,
+        inboxUrl: "https://remote.example/inbox",
+        activityIri,
+        completed: values.created.add({ seconds: 1 }),
+        ...values,
+      });
+      return id;
+    };
+    const byId = await outbound({ activityId: activity.id, created: at(1) });
+    // Recorded when the activity could not be looked up; only its IRI ties it.
+    const byIri = await outbound({ activityId: null, created: at(3) });
+    await outbound({
+      activityIri: `${activityIri}#another`,
+      created: at(4),
+    });
+    await outbound({
+      instanceId: other,
+      activityId: activity.id,
+      created: at(5),
+    });
+    await db.insert(schema.activityDeliveries).values({
+      id: uuidV7(),
+      instanceId: localInstanceId,
+      direction: "inbound",
+      status: "received",
+      verificationResult: "verified",
+      inboxUrl: `${ACTOR_IRI}/inbox`,
+      activityIri,
+      activityId: activity.id,
+      body: Buffer.from(""),
+      created: at(2),
+      completed: at(2),
+    });
+
+    const evidence = async (resourceId: Uuid) => {
+      const result = await query(
+        `query Sent($resource: ID!) {
+          localInstanceBySlug(slug: "test-instance") {
+            resourceEvidence(id: $resource) {
+              latestObservation { sequence }
+              outboundDeliveries {
+                totalCount
+                recent { uuid direction inboxUrl }
+              }
+            }
+          }
+        }`,
+        { resource: globalId("Resource", resourceId) },
+        auth,
+      );
+      assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+      assert.ok(result.data);
+      return result.data.localInstanceBySlug.resourceEvidence;
+    };
+    const sent = (uuid: Uuid) => ({
+      uuid,
+      direction: "outbound",
+      inboxUrl: "https://remote.example/inbox",
+    });
+    assert.deepEqual(await evidence(activity.id), {
+      latestObservation: null,
+      outboundDeliveries: { totalCount: 2, recent: [sent(byIri), sent(byId)] },
+    });
+    assert.deepEqual(await evidence(objectId), {
+      latestObservation: null,
+      outboundDeliveries: null,
+    });
+  });
+});
+
 async function associatedResources(
   db: Database,
   instanceId: Uuid,

@@ -19,8 +19,9 @@ To be released.
     even inside an extension value, is not served. Existing IRIs do not change.
     [[#153], [#177] by ChanHaeng Lee\]
  -  Added a resource browser to local instance pages. Browse activities,
-    objects, and collections without opening an actor first. Search objects
-    in the selected instance and open the exact revision that matched.
+    objects, and collections without opening an actor first. An activity's
+    page links to the deliveries the instance sent it in. Search objects in
+    the selected instance and open the exact revision that matched.
     [[#139], [#191]]
  -  Added immutable document histories for local object creation and accepted
     incoming Create activities. Database upgrades retain existing object and
@@ -107,8 +108,9 @@ To be released.
     deleted objects too, and `Object.deleted` tells when one was deleted.
     [[#154], [#182] by Chanhaeng Lee, Hyeonseo Kim\]
  -  Added instance-scoped resource lists and lookups, ownership and inbound
-    delivery evidence, and `LocalInstance.searchObjects`. Search takes a
-    cutoff and returns the exact revisions that matched. [[#139], [#191]]
+    delivery evidence, the deliveries an instance sent an activity in, and
+    `LocalInstance.searchObjects`. Search takes a cutoff and returns the
+    exact revisions that matched. [[#139], [#191]]
  -  Fixed `Resource.detail` to return `null` without a field error when the
     resource has no corresponding detail record.
     [[#150], [#164] by Hong Minhee\]
