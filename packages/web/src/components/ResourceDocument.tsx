@@ -193,21 +193,43 @@ function PropertyGroups<T extends { readonly property: string }>(props: {
 
 /**
  * An IRI, linked to the resource registered under it when the viewer may
- * read one.
+ * read one.  Within an instance, a resource the instance does not confirm
+ * still links inside DrFed: an actor to its actor page, since an actor may
+ * have no revisions to show, and anything else to its resource page.  Only
+ * an IRI with no readable resource opens outside DrFed.
  * @returns The IRI.
  */
-function IriText(props: { iri: string; resourceId: string | undefined }) {
+function IriText(props: {
+  iri: string;
+  resource:
+    | {
+        readonly id: string;
+        readonly detail?:
+          | { readonly actor?: { readonly id: string } | null | undefined }
+          | null
+          | undefined;
+      }
+    | null
+    | undefined;
+}) {
   const scope = useContext(InstanceResourceLinkScope);
+  const resourceId = () => props.resource?.id;
   createEffect(() => {
-    if (props.resourceId !== undefined) scope?.register(props.resourceId);
+    const id = resourceId();
+    if (id !== undefined) scope?.register(id);
   });
   const href = createMemo(() => {
-    if (scope === undefined && props.resourceId !== undefined) {
-      return resourceHref(props.resourceId);
-    }
-    return props.resourceId === undefined
-      ? undefined
-      : scope?.href(props.resourceId);
+    const id = resourceId();
+    const actorId = props.resource?.detail?.actor?.id;
+    const unconfirmed = (resource: string) =>
+      actorId === undefined
+        ? resourceHref(resource)
+        : `/actor/${encodeURIComponent(actorId)}`;
+    if (id === undefined) return id;
+    // Outside an instance every readable resource has a page of its own.
+    return scope === undefined
+      ? resourceHref(id)
+      : (scope.href(id) ?? unconfirmed(id));
   });
   return (
     <Show
@@ -340,6 +362,11 @@ function RelationLine(props: {
         path
         resource {
           id
+          detail {
+            ... on Actor @alias(as: "actor") {
+              id
+            }
+          }
         }
       }
     `,
@@ -364,7 +391,7 @@ function RelationLine(props: {
                   fallback={relation().iri}
                 >
                   {(iri) => (
-                    <IriText iri={iri()} resourceId={relation().resource?.id} />
+                    <IriText iri={iri()} resource={relation().resource} />
                   )}
                 </Show>
               </span>
@@ -374,7 +401,7 @@ function RelationLine(props: {
               <span class={styles.iri}>
                 <IriText
                   iri={relation().iri ?? ""}
-                  resourceId={relation().resource?.id}
+                  resource={relation().resource}
                 />
               </span>
               <Show when={relation().resource == undefined}>
@@ -509,6 +536,11 @@ function NodeView<T extends LevelRelation>(props: {
           iri
           resource {
             id
+            detail {
+              ... on Actor @alias(as: "actor") {
+                id
+              }
+            }
           }
         }
         extensions {
@@ -596,10 +628,7 @@ function NodeView<T extends LevelRelation>(props: {
                         fallback={<span class={styles.faint}>Anonymous</span>}
                       >
                         {(iri) => (
-                          <IriText
-                            iri={iri()}
-                            resourceId={recipient.resource?.id}
-                          />
+                          <IriText iri={iri()} resource={recipient.resource} />
                         )}
                       </Show>
                     </span>
