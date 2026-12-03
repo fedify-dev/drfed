@@ -1227,6 +1227,46 @@ describe("LocalInstance.searchObjects", () => {
     asOf,
   };
 
+  // Regression test for
+  // https://github.com/fedify-dev/drfed/pull/191#discussion_r4765416519:
+  // a cutoff PostgreSQL cannot read must be rejected as invalid input.
+  it("rejects a cutoff outside the years 0001 to 9999 in UTC", async () => {
+    await withWriter(async ({ auth, query }) => {
+      for (const cutoff of [
+        "0000-01-01T00:00:00Z",
+        "-000001-01-01T00:00:00Z",
+        "+010000-01-01T00:00:00Z",
+        // Year 0001 in its own offset, but year 0000 in UTC.
+        "0001-01-01T00:00:00+01:00",
+      ]) {
+        const result = await query(
+          operation,
+          { ...variables, asOf: cutoff },
+          auth,
+        );
+        assert.deepEqual(
+          (result.errors as { message: string }[] | undefined)?.map(
+            ({ message }) => message,
+          ),
+          ["Object search asOf must be in the years 0001 to 9999 in UTC."],
+          cutoff,
+        );
+      }
+      for (const cutoff of [
+        "0001-01-01T00:00:00Z",
+        "9999-12-31T23:59:59.999999999Z",
+      ]) {
+        const result = await query(
+          operation,
+          { ...variables, asOf: cutoff },
+          auth,
+        );
+        assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+        assert.equal(result.data?.node.searchObjects.totalCount, 0, cutoff);
+      }
+    });
+  });
+
   it("returns the matched historical revision without falling back after it stops matching", async () => {
     await withWriter(async ({ harness: { db }, auth, query }) => {
       const match = await receive(

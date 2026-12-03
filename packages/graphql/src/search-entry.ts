@@ -102,6 +102,12 @@ interface SearchArguments {
   after?: string | null | undefined;
 }
 
+// A cutoff reaches PostgreSQL as Temporal's ISO 8601 string, which writes
+// a year outside 0001-9999 in the extended form that timestamptz input does
+// not read.  The cursor times above admit the same years.
+const earliestCutoff = Temporal.Instant.from("0001-01-01T00:00:00Z");
+const cutoffsEnd = Temporal.Instant.from("+010000-01-01T00:00:00Z");
+
 /**
  * Resolves a forward page under the parent instance's authorization scopes.
  * @param ctx The viewer and database.
@@ -121,6 +127,14 @@ export async function resolveObjectSearch(
   if (first < 0 || first > 100) {
     throw new PothosValidationError(
       "Object search first must be between 0 and 100.",
+    );
+  }
+  if (
+    Temporal.Instant.compare(args.asOf, earliestCutoff) < 0 ||
+    Temporal.Instant.compare(args.asOf, cutoffsEnd) >= 0
+  ) {
+    throw new PothosValidationError(
+      "Object search asOf must be in the years 0001 to 9999 in UTC.",
     );
   }
   const scope = createHash("sha256")
