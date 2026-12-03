@@ -150,6 +150,85 @@ it("matches any embedded value at the exact path without following references", 
   });
 });
 
+// Regression test for
+// https://github.com/fedify-dev/drfed/pull/191#discussion_r4765416537:
+// a list value object keeps its members, so the path must walk into it.
+it("matches values inside list objects, nested lists included", async () => {
+  await withTemporaryDatabase(async (db) => {
+    const documents = [
+      {
+        id: "list-step",
+        document: [
+          {
+            [object]: [
+              {
+                "@list": [
+                  { "@id": actor },
+                  { [content]: [{ "@value": hostileText }] },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: "nested-list",
+        document: [
+          {
+            [object]: [
+              {
+                "@list": [
+                  { "@list": [{ [content]: [{ "@value": hostileText }] }] },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: "list-value",
+        document: [
+          {
+            [object]: [
+              { [content]: [{ "@list": [{ "@value": hostileText }] }] },
+            ],
+          },
+        ],
+      },
+      {
+        id: "list-reference",
+        document: [
+          { [object]: [{ "@list": [{ "@id": actor }] }] },
+          { "@id": actor, [content]: [{ "@value": hostileText }] },
+        ],
+      },
+      {
+        id: "malformed-list",
+        document: [
+          {
+            [object]: [{ "@list": { [content]: [{ "@value": hostileText }] } }],
+          },
+        ],
+      },
+    ];
+    const result = await db
+      .select({
+        id: sql<string>`candidate.id`,
+        matched: equality([object, content], "string", hostileText),
+      })
+      .from(sql`jsonb_to_recordset(${JSON.stringify(documents)}::text::jsonb)
+        as candidate(id text, document jsonb)`)
+      .orderBy(sql`candidate.id`);
+    assert.deepEqual(result, [
+      { id: "list-reference", matched: false },
+      { id: "list-step", matched: true },
+      { id: "list-value", matched: true },
+      { id: "malformed-list", matched: false },
+      { id: "nested-list", matched: true },
+    ]);
+  });
+});
+
 it("distinguishes IRI references, strings, and other value objects", async () => {
   await withTemporaryDatabase(async (db) => {
     const documents = [

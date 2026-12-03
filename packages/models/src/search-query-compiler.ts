@@ -25,9 +25,23 @@ import type {
 } from "@drfed/search-query";
 import { type SQL, type SQLWrapper, and, not, or, sql } from "drizzle-orm";
 
+// The values of an expanded property, with each list object replaced by its
+// members.  Expansion drops @set but keeps @list, and a list may hold lists.
 function elements(value: SQLWrapper): SQL {
-  return sql`jsonb_array_elements(
-    case when jsonb_typeof(${value}) = 'array' then ${value} else '[]'::jsonb end
+  return sql`(
+    with recursive list_values(value) as (
+      select entry from jsonb_array_elements(
+        case when jsonb_typeof(${value}) = 'array' then ${value} else '[]'::jsonb end
+      ) as entry
+      union all
+      select entry from list_values
+      cross join lateral jsonb_array_elements(
+        case when jsonb_typeof(list_values.value -> '@list') = 'array'
+          then list_values.value -> '@list' else '[]'::jsonb end
+      ) as entry
+    )
+    select value from list_values
+    where not (jsonb_typeof(value) = 'object' and value ? '@list')
   )`;
 }
 
