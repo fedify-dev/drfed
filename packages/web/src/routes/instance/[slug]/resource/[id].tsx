@@ -28,6 +28,7 @@ import {
 import { createLazyLoadQuery, createPaginationFragment } from "solid-relay";
 
 import { CopyButton } from "~/components/CopyButton.tsx";
+import { InstanceCollectionDetail } from "~/components/InstanceCollectionDetail.tsx";
 import { InstanceResourceLinks } from "~/components/InstanceResourceLinks.tsx";
 import { resourceView } from "~/components/InstanceResources.tsx";
 import { LoadingIndicator } from "~/components/LoadingIndicator.tsx";
@@ -69,6 +70,11 @@ const resourceQuery = graphql`
       resource(id: $id) {
         id
         iri
+        detail {
+          ... on Collection @alias(as: "collection") {
+            ...InstanceCollectionDetail_collection
+          }
+        }
         currentRevision {
           sequence
         }
@@ -252,7 +258,20 @@ function ScopedHistory(props: {
                   when={selected()}
                   keyed
                   fallback={
-                    <Show when={props.revision !== undefined}>
+                    <Show
+                      when={props.revision !== undefined}
+                      fallback={
+                        <Show when={resource().detail?.collection}>
+                          {(collection) => (
+                            <InstanceCollectionDetail
+                              $collection={collection()}
+                              slug={props.slug}
+                              view={props.view}
+                            />
+                          )}
+                        </Show>
+                      }
+                    >
                       <p class={styles.notice}>
                         {WORDING.missingRevision}{" "}
                         <A href={href()}>{WORDING.showLatest}</A>
