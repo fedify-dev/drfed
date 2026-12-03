@@ -29,6 +29,7 @@ import { PothosValidationError } from "@pothos/core";
 import { type SQL, and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { GraphQLResolveInfo } from "graphql";
 
+import { ActivityDelivery } from "./activity-delivery/entry.ts";
 import builder, { type UserContext } from "./builder.ts";
 import { selectsTotalCount } from "./connection-count.ts";
 import {
@@ -133,7 +134,13 @@ export async function resolveInstanceResourcesByIds(
 const cursorTime =
   /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\d(?:\.\d{1,6})?Z$/u;
 
-/** @returns Local ownership and the latest readable receipt for a scoped resource. */
+/** The most recent outbound deliveries listed with an activity's evidence. */
+const recentOutboundDeliveries = 5;
+
+/**
+ * @returns Local ownership, the latest readable receipt, and for an activity
+ * the deliveries this instance sent it in, for a scoped resource.
+ */
 export async function resolveInstanceResourceEvidence(
   ctx: UserContext,
   instanceId: Uuid,
@@ -142,6 +149,8 @@ export async function resolveInstanceResourceEvidence(
   if (!validateUuid(resourceId)) return null;
   const [resource] = await ctx.db
     .select({
+      kind: resources.kind,
+      iri: resources.iri,
       ownedLocally: sql<boolean>`${resourceOwnedByInstance(instanceId, resources.id)}`,
     })
     .from(resources)
@@ -181,6 +190,45 @@ export async function resolveInstanceResourceEvidence(
   return {
     ownedLocally: resource.ownedLocally,
     latestObservation: latestObservation ?? null,
+    outboundDeliveries:
+      resource.kind === "activity"
+        ? await findOutboundDeliveries(
+            ctx,
+            instanceId,
+            resourceId,
+            resource.iri,
+          )
+        : null,
+  };
+}
+
+// A delivery keeps the activity's IRI even when the activity could not be
+// looked up as it was sent, so both are matched.  The current instance is
+// the sender; other instances' deliveries of the same activity are left out.
+async function findOutboundDeliveries(
+  ctx: UserContext,
+  instanceId: Uuid,
+  activityId: Uuid,
+  activityIri: string,
+) {
+  const where = and(
+    eq(activityDeliveries.instanceId, instanceId),
+    eq(activityDeliveries.direction, "outbound"),
+    sql`(${activityDeliveries.activityId} = ${activityId} or ${activityDeliveries.activityIri} = ${activityIri})`,
+  );
+  const [total] = await ctx.db
+    .select({ count: count() })
+    .from(activityDeliveries)
+    .where(where);
+  const recent = await ctx.db
+    .select({ id: activityDeliveries.id })
+    .from(activityDeliveries)
+    .where(where)
+    .orderBy(desc(activityDeliveries.created), desc(activityDeliveries.id))
+    .limit(recentOutboundDeliveries);
+  return {
+    totalCount: total?.count ?? 0,
+    recentIds: recent.map(({ id }) => id),
   };
 }
 
@@ -205,6 +253,33 @@ const InstanceResourceObservation = builder
     }),
   });
 
+const InstanceResourceOutboundDeliveries = builder
+  .objectRef<NonNullable<ResourceEvidence["outboundDeliveries"]>>(
+    "InstanceResourceOutboundDeliveries",
+  )
+  .implement({
+    description:
+      "The deliveries this instance sent an activity in.  Separate from the inbound observation, which tells which revision a delivery preserved.",
+    fields: (t) => ({
+      totalCount: t.exposeInt("totalCount", {
+        description: "The number of outbound deliveries of the activity.",
+      }),
+      recent: t.field({
+        type: [ActivityDelivery],
+        description: `Up to ${recentOutboundDeliveries} of those deliveries, newest first.`,
+        async resolve({ recentIds }, _args, ctx) {
+          if (recentIds.length === 0) return [];
+          const rows = await ctx.db.query.activityDeliveries.findMany({
+            where: { id: { in: recentIds } },
+            with: { instance: { columns: { localId: true } } },
+          });
+          const byId = new Map(rows.map((row) => [row.id, row]));
+          return recentIds.flatMap((id) => byId.get(id) ?? []);
+        },
+      }),
+    }),
+  });
+
 export const InstanceResourceEvidence = builder
   .objectRef<ResourceEvidence>("InstanceResourceEvidence")
   .implement({
@@ -213,6 +288,12 @@ export const InstanceResourceEvidence = builder
       latestObservation: t.expose("latestObservation", {
         type: InstanceResourceObservation,
         nullable: true,
+      }),
+      outboundDeliveries: t.expose("outboundDeliveries", {
+        type: InstanceResourceOutboundDeliveries,
+        nullable: true,
+        description:
+          "The deliveries this instance sent the activity in, or null if the resource is not an activity.",
       }),
     }),
   });

@@ -4,6 +4,7 @@ links:
   '#191': https://github.com/fedify-dev/drfed/pull/191
 ---
  -  Added a resource browser to local instance pages. Browse activities,
-    objects, and collections without opening an actor first. Search objects
-    in the selected instance and open the exact revision that matched.
+    objects, and collections without opening an actor first. An activity's
+    page links to the deliveries the instance sent it in. Search objects in
+    the selected instance and open the exact revision that matched.
     [[#139], [#191]]

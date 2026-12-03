@@ -19,6 +19,7 @@ import { A, type RouteSectionProps, useSearchParams } from "@solidjs/router";
 import { graphql } from "relay-runtime";
 import {
   ErrorBoundary,
+  For,
   Show,
   Suspense,
   createMemo,
@@ -54,6 +55,15 @@ const resourceQuery = graphql`
         latestObservation {
           deliveryId
           sequence
+        }
+        outboundDeliveries {
+          totalCount
+          recent {
+            id
+            inboxUrl
+            status
+            created
+          }
         }
       }
       resource(id: $id) {
@@ -136,6 +146,11 @@ function ScopedHistory(props: {
   );
   const href = (revision?: number) =>
     instanceResourceHref(props.slug, props.id, props.view, revision);
+  const deliveryHref = (delivery: string) =>
+    `/instance/${encodeURIComponent(props.slug)}?${new URLSearchParams({
+      view: props.view,
+      delivery,
+    })}#delivery-observation`;
   const evidence = () => data()?.localInstanceBySlug?.resourceEvidence;
 
   return (
@@ -166,14 +181,7 @@ function ScopedHistory(props: {
                     {(observation) => (
                       <p>
                         Received by this instance.{" "}
-                        <A
-                          href={`/instance/${encodeURIComponent(props.slug)}?${new URLSearchParams(
-                            {
-                              view: props.view,
-                              delivery: observation().deliveryId,
-                            },
-                          )}#delivery-observation`}
-                        >
+                        <A href={deliveryHref(observation().deliveryId)}>
                           View the latest inbound delivery
                         </A>
                         {" · "}
@@ -182,6 +190,45 @@ function ScopedHistory(props: {
                           delivery
                         </A>
                       </p>
+                    )}
+                  </Show>
+                  <Show when={association().outboundDeliveries}>
+                    {(sent) => (
+                      <Show
+                        when={sent().totalCount > 0}
+                        fallback={
+                          <p>
+                            No deliveries of this activity from this instance
+                            are recorded.
+                          </p>
+                        }
+                      >
+                        <p>
+                          Sent by this instance in {sent().totalCount}{" "}
+                          {sent().totalCount === 1 ? "delivery" : "deliveries"}
+                          <Show when={sent().totalCount > sent().recent.length}>
+                            ; the latest {sent().recent.length} are listed
+                          </Show>
+                          .
+                        </p>
+                        <ul>
+                          <For each={sent().recent}>
+                            {(delivery) => (
+                              <li>
+                                <A href={deliveryHref(delivery.id)}>
+                                  {delivery.inboxUrl}
+                                </A>
+                                {" · "}
+                                {delivery.status}
+                                {" · "}
+                                <time dateTime={delivery.created}>
+                                  {delivery.created}
+                                </time>
+                              </li>
+                            )}
+                          </For>
+                        </ul>
+                      </Show>
                     )}
                   </Show>
                 </div>
