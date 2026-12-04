@@ -1,0 +1,10 @@
+$schema: "https://json-schema.org/draft/2020-12/schema"
+type: object
+propertyNames:
+  # A CommonMark link label: at most 999 characters, not whitespace alone,
+  # and without brackets, which would end it.
+  maxLength: 999
+  pattern: "^[^\\[\\]]*\\S[^\\[\\]]*$"
+additionalProperties:
+  type: string
+  format: uri

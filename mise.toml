@@ -31,8 +31,8 @@ depends = ["build:web", "generate:completion"]
 silent = "stdout"
 
 [tasks."build:backend"]
-description = "Build models, federation, and GraphQL without the application CLI"
-run = "pnpm --parallel -F @drfed/federation -F @drfed/graphql -F @drfed/models build"
+description = "Build models, vocabulary, federation, and GraphQL without the application CLI"
+run = "pnpm --parallel -F @drfed/federation -F @drfed/graphql -F @drfed/models -F @drfed/vocab build"
 silent = "stdout"
 
 [tasks."build:server"]
@@ -346,7 +346,7 @@ if "usage_debug" in $env {
   $env.LOGTAPE_TEST_LOWEST_LEVEL = "debug"
 }
 let shard = (if "usage_shard" in $env { [$"--test-shard=($env.usage_shard)"] } else { [] })
-node --test ...$shard "packages/*/src/**/*.test.ts"
+node --test ...$shard "packages/*/src/**/*.test.ts" "packages/*/tools/**/*.test.mts"
 '''
 
 [tasks."test:postgres"]
