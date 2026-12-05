@@ -10,6 +10,11 @@ experimental = true
 "github:dahlia/sacho" = "0.3.2"
 "aqua:koalaman/shellcheck" = "0.11.0"
 "github:nushell/nushell" = "0.114.1"
+"github:radiosilence/watchwoman" = { version = "0.8.4", os = [
+  "linux/x64",
+  "linux/arm64",
+  "macos/arm64",
+] }
 node = "26"
 npm = "12.2.0"
 "npm:@fedify/cli" = { version = "2.4.3", allow_low_downloads = true }
