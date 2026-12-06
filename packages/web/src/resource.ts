@@ -84,6 +84,46 @@ export const resourceHref = (id: string, sequence?: number): string =>
     ? `/resource/${encodeURIComponent(id)}`
     : `/resource/${encodeURIComponent(id)}?revision=${sequence}`;
 
+/** The URL parameter for the submitted search expression. */
+export const INSTANCE_QUERY_PARAM = "q";
+
+/** The submitted object search carried by instance and resource URLs. */
+export type InstanceSearchParams = Readonly<
+  Partial<Record<typeof INSTANCE_QUERY_PARAM | "asOf", string | string[]>>
+>;
+
+/** @returns The instance view and object search to carry across links. */
+export function instanceBrowseParams(
+  view: string | undefined,
+  search?: InstanceSearchParams,
+): URLSearchParams {
+  const params = new URLSearchParams();
+  if (view !== undefined) params.set("view", view);
+  const query = search?.[INSTANCE_QUERY_PARAM];
+  if (typeof query === "string" && query !== "") {
+    params.set(INSTANCE_QUERY_PARAM, query);
+    if (typeof search?.asOf === "string") params.set("asOf", search.asOf);
+  }
+  return params;
+}
+
+/**
+ * Builds an instance-scoped resource URL, keeping the view and object search.
+ * @returns The path and search string.
+ */
+export function instanceResourceHref(
+  slug: string,
+  id: string,
+  view?: string,
+  sequence?: number,
+  objectSearch?: InstanceSearchParams,
+): string {
+  const params = instanceBrowseParams(view, objectSearch);
+  if (sequence !== undefined) params.set("revision", String(sequence));
+  const search = params.toString();
+  return `/instance/${encodeURIComponent(slug)}/resource/${encodeURIComponent(id)}${search === "" ? "" : `?${search}`}`;
+}
+
 /** A revision as the timeline places it. */
 export interface TimelineRevision {
   readonly sequence: number;

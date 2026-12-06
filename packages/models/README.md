@@ -466,6 +466,17 @@ integration.
 [resource revision internals]: https://drfed.org/internals/resource-revisions
 
 
+Search predicates
+-----------------
+
+`compileExpression(expression, document)` from
+`@drfed/models/search-query-compiler` takes a checked expression from
+`@drfed/search-query` and a Drizzle SQL expression for one expanded JSON-LD
+document. It returns a SQL predicate. The caller selects revisions and
+enforces authorization and instance scope; the predicate only matches the
+document it is given.
+
+
 Database lifecycle
 ------------------
 

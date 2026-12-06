@@ -155,6 +155,70 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
   border-top: 1px solid var(--rule);
 }
 
+.resourceViews {
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1rem 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.searchForm {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.searchForm label {
+  display: grid;
+  flex: 1 1 18rem;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.searchForm input {
+  background: var(--card);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font: inherit;
+  min-width: 0;
+  padding: 0.45rem 0.75rem;
+}
+
+.resourceButton {
+  background: var(--card);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  padding: 0.45rem 0.75rem;
+}
+
+.resourceButton[aria-pressed="true"] {
+  background: var(--accent-tint);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+
+.resourceList {
+  border-top: 1px solid var(--rule);
+  list-style: none;
+  padding: 0;
+}
+
+.resourceList li {
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+  padding: 0.75rem 0;
+}
+
 .actorCard {
   align-items: center;
   display: flex;
@@ -183,6 +247,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 .backLink:focus-visible,
 .createButton:focus-visible,
+.resourceButton:focus-visible,
 .endpointList a:focus-visible,
 .actorCard a:focus-visible {
   outline: 3px solid var(--accent-soft);

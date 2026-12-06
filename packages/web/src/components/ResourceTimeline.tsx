@@ -70,13 +70,6 @@ export function ResourceTimeline(props: {
     () => props.$resource,
   );
   const [failed, setFailed] = createSignal(false);
-  const entries = createMemo(() =>
-    timelineEntries(
-      (data()?.revisions.edges ?? []).map((edge) => edge.node),
-      data()?.currentRevision?.sequence,
-      !data.hasNext,
-    ),
-  );
   function loadOlder() {
     if (!data.hasNext || data.isLoadingNext) return;
     setFailed(false);
@@ -90,69 +83,13 @@ export function ResourceTimeline(props: {
     <Show when={data()}>
       {(resource) => (
         <div>
-          {/* Safari drops list semantics without list markers. */}
-          {/* oxlint-disable-next-line jsx-a11y/no-redundant-roles */}
-          <ol class={styles.timeline} role="list">
-            <For each={entries()}>
-              {(entry) => (
-                <Switch>
-                  <Match when={entry.type === "head-unreadable"}>
-                    <li class={styles.gapEntry}>{WORDING.headUnreadable}</li>
-                  </Match>
-                  <Match when={entry.type === "gap" ? entry : undefined}>
-                    {(gap) => (
-                      <li class={styles.gapEntry}>
-                        {WORDING.gap(gap().count)}
-                      </li>
-                    )}
-                  </Match>
-                  <Match when={entry.type === "revision" ? entry : undefined}>
-                    {(item) => (
-                      <li
-                        class={[
-                          styles.revisionEntry,
-                          item().revision.sequence === props.selected
-                            ? styles.selectedEntry
-                            : "",
-                          item().revision.kind === "whiteout"
-                            ? styles.whiteoutEntry
-                            : "",
-                        ].join(" ")}
-                      >
-                        <span class={styles.entryLine}>
-                          <A
-                            class={styles.entrySequence}
-                            href={resourceHref(
-                              resource().id,
-                              item().revision.sequence,
-                            )}
-                            aria-current={
-                              item().revision.sequence === props.selected
-                                ? "true"
-                                : undefined
-                            }
-                          >
-                            #{item().revision.sequence}
-                          </A>
-                          <span>{item().revision.kind}</span>
-                          <Show when={item().head}>
-                            <span class={styles.pill}>Current</span>
-                          </Show>
-                        </span>
-                        <span class={styles.entryDetail}>
-                          {item().revision.capture}
-                          {item().revision.backfilled ? " · backfilled" : ""}
-                        </span>
-                        <span class={styles.entryDetail}>
-                          <TimeText value={item().revision.created} />
-                        </span>
-                      </li>
-                    )}
-                  </Match>
-                </Switch>
-              )}
-            </For>
-          </ol>
+          <ResourceTimelineEntries
+            revisions={resource().revisions.edges.map(({ node }) => node)}
+            head={resource().currentRevision?.sequence}
+            complete={!data.hasNext}
+            selected={props.selected}
+            href={(sequence) => resourceHref(resource().id, sequence)}
+          />
           <Show when={failed()}>
             <p role="alert">
               Could not load older revisions.{" "}
@@ -172,5 +109,84 @@ export function ResourceTimeline(props: {
         </div>
       )}
     </Show>
+  );
+}
+
+/** @returns The shared history rows, with links supplied by the caller. */
+export function ResourceTimelineEntries(props: {
+  revisions: readonly {
+    sequence: number;
+    kind: string;
+    capture: string;
+    backfilled: boolean;
+    created: string;
+  }[];
+  head: number | undefined;
+  complete: boolean;
+  selected: number | undefined;
+  href: (sequence: number) => string;
+}) {
+  const entries = createMemo(() =>
+    timelineEntries(props.revisions, props.head, props.complete),
+  );
+  return (
+    // Safari drops list semantics without list markers.
+    // oxlint-disable-next-line jsx-a11y/no-redundant-roles
+    <ol class={styles.timeline} role="list">
+      <For each={entries()}>
+        {(entry) => (
+          <Switch>
+            <Match when={entry.type === "head-unreadable"}>
+              <li class={styles.gapEntry}>{WORDING.headUnreadable}</li>
+            </Match>
+            <Match when={entry.type === "gap" ? entry : undefined}>
+              {(gap) => (
+                <li class={styles.gapEntry}>{WORDING.gap(gap().count)}</li>
+              )}
+            </Match>
+            <Match when={entry.type === "revision" ? entry : undefined}>
+              {(item) => (
+                <li
+                  class={[
+                    styles.revisionEntry,
+                    item().revision.sequence === props.selected
+                      ? styles.selectedEntry
+                      : "",
+                    item().revision.kind === "whiteout"
+                      ? styles.whiteoutEntry
+                      : "",
+                  ].join(" ")}
+                >
+                  <span class={styles.entryLine}>
+                    <A
+                      class={styles.entrySequence}
+                      href={props.href(item().revision.sequence)}
+                      aria-current={
+                        item().revision.sequence === props.selected
+                          ? "true"
+                          : undefined
+                      }
+                    >
+                      #{item().revision.sequence}
+                    </A>
+                    <span>{item().revision.kind}</span>
+                    <Show when={item().head}>
+                      <span class={styles.pill}>Current</span>
+                    </Show>
+                  </span>
+                  <span class={styles.entryDetail}>
+                    {item().revision.capture}
+                    {item().revision.backfilled ? " · backfilled" : ""}
+                  </span>
+                  <span class={styles.entryDetail}>
+                    <TimeText value={item().revision.created} />
+                  </span>
+                </li>
+              )}
+            </Match>
+          </Switch>
+        )}
+      </For>
+    </ol>
   );
 }
