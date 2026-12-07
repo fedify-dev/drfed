@@ -25,7 +25,8 @@ import process from "node:process";
 import type { SeededCase } from "./case.mts";
 import { CASES } from "./cases/index.mts";
 import { openSeedEnvironment } from "./environment.mts";
-import { type Viewer, reportCases } from "./report.mts";
+import { type Viewer, collectReport, reportErrors } from "./report/collect.mts";
+import { renderReport } from "./report/render.mts";
 import { createWriter } from "./writers/local.mts";
 
 const DEFAULT_DATA_PATH = ".pgdata";
@@ -40,7 +41,11 @@ try {
   // Use the development default when the file is unavailable.
 }
 
-async function main(): Promise<void> {
+/**
+ * Seeds the store and prints the report.
+ * @returns Whether every viewer read every seeded resource without errors.
+ */
+async function main(): Promise<boolean> {
   const dataPath = process.env.usage_data_path ?? DEFAULT_DATA_PATH;
   const rootOrigin = new URL(
     process.env.DRFED_ROOT_ORIGIN ?? DEFAULT_ROOT_ORIGIN,
@@ -87,16 +92,23 @@ async function main(): Promise<void> {
     }
     console.log("");
     console.log("Each resource below is followed by what every viewer reads.");
-    for (const line of await reportCases(seed.graphql, viewers, seeded)) {
-      console.log(line);
+    const report = await collectReport(seed.graphql, viewers, seeded);
+    for (const line of renderReport(report)) console.log(line);
+    // A viewer who may not read a revision reads less, not an error, so an
+    // error means a case or the GraphQL layer is broken.
+    const errors = reportErrors(report);
+    for (const { key, label, viewer } of errors) {
+      console.error(`GraphQL errors reading ${label} of ${key} as ${viewer}.`);
     }
+    return errors.length < 1;
   } finally {
     await seed.close();
   }
 }
 
+// Closing PGlite resets the exit code, so set it after the store is closed.
 try {
-  await main();
+  if (!(await main())) process.exitCode = 1;
 } catch (error) {
   console.error(error);
   process.exitCode = 1;

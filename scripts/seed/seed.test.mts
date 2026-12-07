@@ -25,6 +25,8 @@ import { promisify } from "node:util";
 
 import { PGlite } from "@electric-sql/pglite";
 
+import { CASES } from "./cases/index.mts";
+
 const execFileAsync = promisify(execFile);
 const MAIN = join(import.meta.dirname, "main.mts");
 
@@ -44,15 +46,21 @@ async function seed(
 describe("seed", () => {
   let directory = "";
   let dataPath = "";
+  let report = "";
 
   before(async () => {
     directory = await mkdtemp(join(tmpdir(), "drfed-seed-"));
     dataPath = join(directory, "store");
-    await seed(dataPath);
+    ({ stdout: report } = await seed(dataPath));
   });
 
   after(async () => {
     if (directory !== "") await rm(directory, { recursive: true, force: true });
+  });
+
+  it("reports every case without GraphQL errors", () => {
+    for (const { key } of CASES) assert.ok(report.includes(`(${key})`), key);
+    assert.doesNotMatch(report, /errors:/u);
   });
 
   it("records an expansion with every revision", async () => {
