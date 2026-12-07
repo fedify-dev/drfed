@@ -175,7 +175,10 @@ at *.pgdata*.
 `mise run seed` adds resource revisions for UI work to that store,
 then prints the accounts and what each viewer reads of every resource.  Stop
 `mise run dev` first, since only one process can open the store.  A store is
-seeded once: remove it to seed again, or seed another one with `--data-path`.
+seeded once: empty it with `mise run seed:reset` to seed it again, or seed
+another one with `--data-path`.  `mise run seed:reset` keeps the store's lock
+file, refuses while `mise run dev` has the store open, and leaves a directory
+that is not a PGlite store as it is.
 
 `mise run expand:revisions` records the JSON-LD expansions of revisions that
 have none in that store, such as one created before expansions were stored.

@@ -170,6 +170,12 @@ To be released.
     revision ID is stale, and object histories can end with a whiteout deletion
     marker.
     [[#150], [#164] by Hong Minhee\]
+ -  Added `lockPersistentPglite()` to `@drfed/models/pglite-store`, which
+    takes the lock that owns a persistent PGlite data directory without
+    opening the database, so that a tool can change the directory's files
+    while no server or migration uses it.  Like `openPersistentPglite()`, it
+    fails with the `locked` code while another owner holds the directory.
+    [[#200] by Hyeonseo Kim\]
  -  Added poll validation to `validateDocument()` in `@drfed/models/document`:
     `Question` documents support single- or multiple-answer choices and
     boolean/date-time closing conditions. Supplying both choice modes reports
@@ -258,6 +264,7 @@ To be released.
 [#173]: https://github.com/fedify-dev/drfed/pull/173
 [#186]: https://github.com/fedify-dev/drfed/issues/186
 [#189]: https://github.com/fedify-dev/drfed/pull/189
+[#200]: https://github.com/fedify-dev/drfed/issues/200
 
 
 Version 0.1.0
