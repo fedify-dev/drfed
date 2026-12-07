@@ -46,12 +46,15 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@drfed/graphql": "workspace:*",
+    "@drfed/search-query": "workspace:*",
     "@faker-js/faker": "catalog:",
     "@formisch/solid": "1.0.0",
     "@kobalte/core": "^0.13.13",
     "@solidjs/meta": "^0.29.8",
     "@solidjs/router": "^1.0.0",
     "@solidjs/start": "^2.0.6",
+    "@types/relay-runtime": "^20.1.1",
     "nitro": "3.0.260610-beta",
     "relay-runtime": "^21.0.1",
     "seroval": "1.6.11",
@@ -59,17 +62,16 @@
     "solid-js": "^1.9.17",
     "solid-relay": "1.0.0-beta.29",
     "valibot": "1.4.2",
-    "vite": "^8.3.6",
-    "@types/relay-runtime": "^20.1.1"
+    "vite": "^8.3.6"
   },
   "devDependencies": {
+    "@types/node": "catalog:",
     "eslint-plugin-solid": "^0.14.5",
     "relay-compiler": "^21.0.1",
+    "tsdown": "catalog:",
     "typescript": "catalog:",
     "vite-plugin-cjs-interop": "^4.0.3",
-    "vite-plugin-relay-lite": "^0.12.0",
-    "tsdown": "catalog:",
-    "@types/node": "catalog:"
+    "vite-plugin-relay-lite": "^0.12.0"
   },
   "files": [
     "dist/",

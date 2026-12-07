@@ -43,6 +43,8 @@ import { loadHead } from "./writer.mts";
 
 /** More edits than the timeline loads at once, which is 20 revisions. */
 const LONG_HISTORY_EDITS = 24;
+/** More deliveries than an activity's page lists, which is five. */
+const MANY_DELIVERIES = 7;
 const ACCEPTED = 202;
 const SERVER_ERROR = 500;
 
@@ -286,10 +288,77 @@ const deletedAfterFailure: SeedCase = async (context) => {
   };
 };
 
-/** Cases 21 to 24: the pages that link to resource pages. */
+/**
+ * Records that workspace A sent a `Create` to a remote inbox outside the
+ * seeded instances.  Without `activityId`, the delivery names the activity
+ * only by its IRI, as when the activity could not be looked up as it was
+ * sent.
+ */
+async function recordRemoteDelivery(
+  { db, alice }: CaseContext,
+  { object, create }: LegacyNote,
+  inboxUrl: string,
+  outcome: Outcome,
+  activityId: Uuid | null,
+): Promise<void> {
+  await db.insert(schema.activityDeliveries).values({
+    id: uuidV7(),
+    instanceId: alice.instanceId,
+    actorId: alice.actorId,
+    direction: "outbound",
+    status: outcome.status,
+    statusCode: outcome.statusCode,
+    error: outcome.error ?? null,
+    type: "Create",
+    types: ["Create"],
+    activityIri: create.iri,
+    activityId,
+    objectType: "Note",
+    objectIri: object.iri,
+    inboxUrl,
+    requestUrl: inboxUrl,
+    payload: await payloadOf(db, create.id),
+    completed: Temporal.Now.instant(),
+  });
+}
+
+const manyDeliveries: SeedCase = async (context) => {
+  const note = await createLegacy(context, "Note", {
+    type: "Note",
+    contentHtml: "<p>Sent to many inboxes</p>",
+    name: null,
+  });
+  for (let index = 1; index <= MANY_DELIVERIES; index += 1) {
+    await recordRemoteDelivery(
+      context,
+      note,
+      `https://remote${index}.example/inbox`,
+      index % 3 === 0
+        ? {
+            status: "failed",
+            statusCode: SERVER_ERROR,
+            error: "The remote inbox answered 500 Internal Server Error.",
+          }
+        : { status: "sent", statusCode: ACCEPTED },
+      // The newest delivery is tied to the `Create` by its IRI only.
+      index === MANY_DELIVERIES ? null : note.create.id,
+    );
+  }
+  return {
+    number: 28,
+    title:
+      `A Create sent by A to ${MANY_DELIVERIES} remote inboxes, the newest ` +
+      "recorded by IRI only: its page counts all of them and lists the " +
+      "latest five, and the Note's page lists none",
+    resources: [note.create, note.object],
+  };
+};
+
+/** Cases 21 to 24 and 28: the pages that link to resource pages. */
 export const LINK_CASES: readonly SeedCase[] = [
   listedObjects,
   longHistory,
   deliveredCreate,
   deletedAfterFailure,
+  manyDeliveries,
 ];

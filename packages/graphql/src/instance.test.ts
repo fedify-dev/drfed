@@ -635,6 +635,7 @@ describe("Query.localInstanceBySlug", () => {
         body.errors[0].message,
         "Not authorized to resolve Query.localInstanceBySlug",
       );
+      assert.equal(body.errors[0].extensions?.code, "FORBIDDEN");
       assert.deepEqual(body.errors[0].path, ["localInstanceBySlug"]);
     });
   });
@@ -842,7 +843,7 @@ describe("LocalInstance authorization", () => {
     });
   });
 
-  it("denies `localInstanceBySlug` to a logged-in non-member", async () => {
+  it("tags slug lookup denials without changing global node denials", async () => {
     await withTestHarness(async ({ db, post }) => {
       await seedInstanceMembers(db);
       await db.insert(schema.accounts).values({
@@ -857,8 +858,7 @@ describe("LocalInstance authorization", () => {
         token: otherAccessToken,
       });
 
-      // The field's own `authenticated` scope passes here, so this exercises
-      // the type scope rather than the pre-resolver one.
+      // Authentication passes; the lookup still checks instance membership.
       const response = await post(
         {
           query: localInstanceBySlugQuery,
@@ -874,6 +874,18 @@ describe("LocalInstance authorization", () => {
         body.errors[0].message,
         "Not authorized to read fields for LocalInstance",
       );
+      assert.equal(body.errors[0].extensions?.code, "FORBIDDEN");
+      const nodeResponse = await post(
+        {
+          query: localInstanceNodeQuery,
+          variables: { id: localInstanceNodeId },
+        },
+        auth,
+      );
+      const nodeBody = await nodeResponse.json();
+      assert.equal(nodeBody.data.node, null);
+      assert.equal(nodeBody.errors[0].message, body.errors[0].message);
+      assert.notEqual(nodeBody.errors[0].extensions?.code, "FORBIDDEN");
     });
   });
 

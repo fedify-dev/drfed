@@ -82,6 +82,9 @@ The workspace is defined by *pnpm-workspace.yaml*; packages live under the
  -  *packages/graphql* builds the GraphQL Yoga server and schema with Pothos.
  -  *packages/models* owns the Drizzle schema, database types, migrations, and
     migration runner.
+ -  *packages/search-query* parses search query text into a checked
+    expression tree and defines the rules every search must satisfy.  The web
+    app and the server import it alike.
  -  *packages/vocab* owns the known property catalog and the build tools that
     validate it.
  -  *scripts/dev.mts* coordinates watch builds and the local development
@@ -94,22 +97,25 @@ The workspace is defined by *pnpm-workspace.yaml*; packages live under the
 Keep package boundaries clear.  Database schema changes belong in
 `@drfed/models`; ActivityPub handlers and vocabulary serialization belong in
 `@drfed/federation`; GraphQL types and resolvers belong in `@drfed/graphql`;
+search query syntax and expression checks belong in `@drfed/search-query`;
 CLI parsing and server startup belong in `@drfed/drfed`; vocabulary metadata,
 such as the known property catalog, belongs in `@drfed/vocab`.
-`@drfed/federation` must not depend on `@drfed/graphql`.
+`@drfed/federation` must not depend on `@drfed/graphql`, and
+`@drfed/search-query` must not depend on any other `@drfed/*` package.
 
 
 Packages
 --------
 
-| Package               | npm name            | Description                                     |
-| --------------------- | ------------------- | ----------------------------------------------- |
-| *packages/drfed*      | `@drfed/drfed`      | CLI binary, server startup, and HTTP serving    |
-| *packages/federation* | `@drfed/federation` | ActivityPub dispatchers, listeners, and origins |
-| *packages/graphql*    | `@drfed/graphql`    | GraphQL schema and Yoga server (Pothos + Relay) |
-| *packages/models*     | `@drfed/models`     | Drizzle schema, relations, and migration runner |
-| *packages/vocab*      | `@drfed/vocab`      | Known property catalog and language tags        |
-| *packages/web*        | `@drfed/web`        | SolidStart frontend web app.                    |
+| Package                 | npm name              | Description                                     |
+| ----------------------- | --------------------- | ----------------------------------------------- |
+| *packages/drfed*        | `@drfed/drfed`        | CLI binary, server startup, and HTTP serving    |
+| *packages/federation*   | `@drfed/federation`   | ActivityPub dispatchers, listeners, and origins |
+| *packages/graphql*      | `@drfed/graphql`      | GraphQL schema and Yoga server (Pothos + Relay) |
+| *packages/models*       | `@drfed/models`       | Drizzle schema, relations, and migration runner |
+| *packages/search-query* | `@drfed/search-query` | Search query parser and checked expression tree |
+| *packages/vocab*        | `@drfed/vocab`        | Known property catalog and language tags        |
+| *packages/web*          | `@drfed/web`          | SolidStart frontend web app.                    |
 
 Each package has its own *README.md* with a more detailed breakdown.
 
@@ -240,7 +246,7 @@ Include any accompanying lockfile updates in the version-bump commit.
 Changelog and release notes
 ---------------------------
 
-All six packages share one changelog.  Run `mise run changelog:setup` once
+All workspace packages share one changelog.  Run `mise run changelog:setup` once
 after cloning to register the Git merge drivers declared in *.gitattributes*.
 Add a short user-facing entry with
 `mise run changelog:add --section DrFed <topic>` and edit the resulting
@@ -304,7 +310,7 @@ lockfile, and approval together.
 Automated npm and GitHub releases
 ---------------------------------
 
-Successful upstream pushes to `main` publish all six packages under the `dev`
+Successful upstream pushes to `main` publish the package set under the `dev`
 dist-tag; `latest` stays unchanged.  CI calculates one identifier such as
 `0.1.0-dev.123+abcdef01` from the shared base version, run number, and commit.
 npm removes build metadata, so manifests, internal dependencies, and installed
@@ -327,31 +333,32 @@ exact packed artifacts through
 loopback registry, including version, recovery, and GitHub Release fixtures.
 This command does not publish to npm or GitHub.
 
-Before enabling automation, an npm maintainer must manually bootstrap all six
-public package names with a verified complete package set, publishing models,
-vocab, federation, GraphQL, web, then the `drfed` facade.  Use public access, a
+Before enabling automation for a public package name, an npm maintainer must
+manually bootstrap it from a verified complete package set.  Follow the
+publication order in *scripts/packages.mts*.  Use public access, a
 `bootstrap` dist-tag, and a version lower than every planned release, such as
 `0.0.0-bootstrap.0`.  npm also assigns `latest` on the first publication, even
 when a custom tag is supplied.
 Do not reuse that bootstrap version as an automated release tag.  Build, check,
 test, and verify packed local/global installs first; keep the exact tarballs.
-For each of `@drfed/models`, `@drfed/vocab`, `@drfed/federation`,
-`@drfed/graphql`, `@drfed/web`, and `@drfed/drfed`, configure an npm trusted
-publisher for GitHub organization `fedify-dev`, repository `drfed`, and
-workflow filename *main.yaml*.  The npm publication job is defined in
-*.github/workflows/publish.yaml*, which is called as a reusable workflow by
-*.github/workflows/main.yaml*.  npm validates the calling workflow for trusted
-publishing, so *main.yaml*, not *publish.yaml*, is intentionally configured as
-the workflow filename.  If *main.yaml* is renamed or another workflow becomes
-the caller, update the trusted publisher configuration for all six packages
-before the next publication.  Renaming *publish.yaml* alone requires updating
-the reusable-workflow call, but does not change the npm trusted publisher
-identity.  Enable both *Allow npm publish* and *Allow npm dist-tag*. These are
-separate permissions; dist-tag access is off by default. Use GitHub-hosted
-runners. The mise pin of npm 12.2.0 supports OIDC dist-tag changes and shadows
-Node's bundled npm for CI publication.  The packed-install harness uses Node's
-bundled npm separately.  No npm token is supplied to the workflow; publishing
-requests provenance and uses the public repository metadata in each package.
+For each public package in *scripts/packages.mts*, configure an npm trusted
+publisher for GitHub
+organization `fedify-dev`, repository `drfed`, and workflow filename
+*main.yaml*.  The npm publication job is defined in
+*.github/workflows/publish.yaml*, which is called as a reusable
+workflow by *.github/workflows/main.yaml*.  npm validates the calling workflow
+for trusted publishing, so *main.yaml*, not *publish.yaml*, is intentionally
+configured as the workflow filename.  If *main.yaml* is renamed or another
+workflow becomes the caller, update the trusted publisher configuration for all
+packages before the next publication.  Renaming *publish.yaml* alone
+requires updating the reusable-workflow call, but does not change the npm
+trusted publisher identity.  Enable both *Allow npm publish* and *Allow npm
+dist-tag*. These are separate permissions; dist-tag access is off by default.
+Use GitHub-hosted runners. The mise pin of npm 12.2.0 supports OIDC dist-tag
+changes and shadows Node's bundled npm for CI publication.  The packed-install
+harness uses Node's bundled npm separately.  No npm token is supplied to the
+workflow; publishing requests provenance and uses the public repository
+metadata in each package.
 
 The `main` caller separately serializes complete release-capable runs per ref
 with cancellation disabled and `queue: max`, so that no run is cancelled or
@@ -756,6 +763,27 @@ its embedded documents came from; only `DocumentNode.source` checks a source
 revision.  Filter revisions by it before paging, and use
 `unreadableRevisions()` wherever another layer, such as a local write's
 `sources`, must apply the same rule.
+
+
+Search query changes
+--------------------
+
+The object search language lives in *packages/search-query*.  Its
+`Expression` tree and `checkExpression()` define what a search may express;
+the other layers only carry that tree between them:
+
+ -  `queryParser` turns query text into a `CheckedExpression`.
+ -  `toGraphQLInput()` in `@drfed/graphql/search-expression-wire` encodes a
+    checked expression as a GraphQL `SearchExpressionInput`.
+ -  *packages/graphql/src/search-expression-transport.ts* decodes that input
+    back into a tree and checks it again with `checkExpression()`, because
+    the server never trusts a tree built by a client.
+ -  `compileExpression()` in `@drfed/models/search-query-compiler` turns a
+    `CheckedExpression` into a SQL predicate over one expanded document.
+
+To change what a search can express, change the tree and its checks in
+`@drfed/search-query` first, then the encoder, the decoder, and the compiler
+that follow them.
 
 
 CLI and server changes

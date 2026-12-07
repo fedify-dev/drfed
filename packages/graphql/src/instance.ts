@@ -17,11 +17,26 @@
 import { instanceHost } from "@drfed/federation/origin";
 import { schema } from "@drfed/models";
 import { isValidSlug } from "@drfed/models/slug";
-import { uuidV7 as uuid } from "@drfed/models/uuid";
+import { uuidV7 as uuid, validateUuid } from "@drfed/models/uuid";
 import { DrizzleQueryError } from "drizzle-orm";
 import { eq } from "drizzle-orm/sql/expressions";
+import { GraphQLError } from "graphql";
 
+import { ActivityDelivery } from "./activity-delivery/entry.ts";
 import builder, { type DrFedObjectRef } from "./builder.ts";
+import { InstanceResourceFilter } from "./instance-resource-filter.ts";
+import {
+  InstanceResourceConnection,
+  InstanceResourceEvidence,
+  resolveInstanceResource,
+  resolveInstanceResourceByIri,
+  resolveInstanceResourceEvidence,
+  resolveInstanceResources,
+  resolveInstanceResourcesByIds,
+} from "./instance-resources.ts";
+import { Resource } from "./resource.ts";
+import { ObjectSearchConnection, resolveObjectSearch } from "./search-entry.ts";
+import { SearchExpressionInput } from "./search-expression-transport.ts";
 
 const InstanceRef = builder.drizzleNode("instances", {
   name: "Instance",
@@ -70,6 +85,29 @@ const InstanceRef = builder.drizzleNode("instances", {
 
 export const Instance: DrFedObjectRef = InstanceRef;
 
+function localInstanceScopes(localInstance: {
+  id: typeof schema.localInstances.$inferSelect.id;
+}) {
+  return {
+    $any: { admin: true, localInstanceMember: localInstance.id },
+  } as const;
+}
+
+// Ownership and delivery receipts use Instance.id, not LocalInstance.id.
+const backingInstance = {
+  with: { instance: { columns: { id: true } } },
+} as const;
+const emptyResourceConnection = {
+  edges: [],
+  totalCount: 0,
+  pageInfo: {
+    hasNextPage: false,
+    hasPreviousPage: false,
+    startCursor: null,
+    endCursor: null,
+  },
+};
+
 const LocalInstanceRef = builder.drizzleNode("localInstances", {
   name: "LocalInstance",
   description:
@@ -77,14 +115,7 @@ const LocalInstanceRef = builder.drizzleNode("localInstances", {
     "deployment.  Only accepted members of the `Instance` it backs, and " +
     "site administrators, can read it, because it carries operational " +
     "details such as the expiry date and the actor quota.",
-  authScopes(localInstance) {
-    return {
-      $any: {
-        admin: true,
-        localInstanceMember: localInstance.id,
-      },
-    };
-  },
+  authScopes: localInstanceScopes,
   // Check the scopes on the type itself rather than only on each field.
   // Without this, a selection that touches no scoped field still resolves, so
   // `node(id: $id) { __typename }` would answer `"LocalInstance"` to a viewer
@@ -111,6 +142,121 @@ const LocalInstanceRef = builder.drizzleNode("localInstances", {
       description: "The expire date of the instance.",
     }),
     maxActors: t.exposeInt("maxActors"),
+    resource: t.field({
+      type: Resource,
+      nullable: true,
+      description:
+        "A readable resource associated with this instance, or null if it is unknown, unreadable, or outside this instance.",
+      select: backingInstance,
+      args: { id: t.arg.globalID({ for: Resource, required: true }) },
+      resolve: (local, { id }, ctx) =>
+        local.instance == null
+          ? null
+          : resolveInstanceResource(ctx, local.instance.id, id.id),
+    }),
+    resourceByIri: t.field({
+      type: Resource,
+      nullable: true,
+      description:
+        "Looks up an exact IRI among readable resources associated with this instance. Does not fetch the IRI.",
+      select: backingInstance,
+      args: { iri: t.arg({ type: "IRI", required: true }) },
+      resolve: (local, { iri }, ctx) =>
+        local.instance == null
+          ? null
+          : resolveInstanceResourceByIri(ctx, local.instance.id, iri),
+    }),
+    resourceEvidence: t.field({
+      type: InstanceResourceEvidence,
+      nullable: true,
+      description:
+        "Local ownership and the latest readable inbound observation for an associated resource.",
+      select: backingInstance,
+      args: { id: t.arg.globalID({ for: Resource, required: true }) },
+      resolve: (local, { id }, ctx) =>
+        local.instance == null
+          ? null
+          : resolveInstanceResourceEvidence(ctx, local.instance.id, id.id),
+    }),
+    activityDelivery: t.field({
+      type: ActivityDelivery,
+      nullable: true,
+      description:
+        "A delivery recorded by this instance, or null if it is absent or outside this instance.",
+      select: backingInstance,
+      args: { id: t.arg.globalID({ for: ActivityDelivery, required: true }) },
+      async resolve(local, { id }, ctx) {
+        if (local.instance == null || !validateUuid(id.id)) return null;
+        return (
+          (await ctx.db.query.activityDeliveries.findFirst({
+            where: { id: id.id, instanceId: local.instance.id },
+            with: { instance: { columns: { localId: true } } },
+          })) ?? null
+        );
+      },
+    }),
+    resourcesByIds: t.field({
+      type: [Resource],
+      description:
+        "Up to 100 resource IDs to resolve in this instance. Unknown, unreadable, and out-of-scope resources are omitted.",
+      select: backingInstance,
+      args: { ids: t.arg.globalIDList({ for: Resource, required: true }) },
+      resolve: (local, { ids }, ctx) =>
+        local.instance == null
+          ? []
+          : resolveInstanceResourcesByIds(
+              ctx,
+              local.instance.id,
+              ids.map(({ id }) => id),
+            ),
+    }),
+    ...Object.fromEntries(
+      (
+        [
+          ["activities", "activity"],
+          ["objects", "object"],
+          ["collections", "collection"],
+        ] as const
+      ).map(([field, kind]) => [
+        field,
+        t.field({
+          type: InstanceResourceConnection,
+          description: `Readable ${field} associated with this instance, newest DrFed registration first. This is not publication or observation order.`,
+          select: backingInstance,
+          args: {
+            first: t.arg.int(),
+            after: t.arg.string(),
+            filter: t.arg({ type: InstanceResourceFilter }),
+          },
+          resolve: (local, args, ctx, info) =>
+            local.instance == null
+              ? emptyResourceConnection
+              : resolveInstanceResources(
+                  ctx,
+                  local.instance.id,
+                  kind,
+                  args,
+                  info,
+                ),
+        }),
+      ]),
+    ),
+    searchObjects: t.field({
+      type: ObjectSearchConnection,
+      description:
+        "Searches readable object revisions observed by this instance at the given cutoff.",
+      select: backingInstance,
+      args: {
+        expression: t.arg({ type: SearchExpressionInput, required: true }),
+        asOf: t.arg({ type: "DateTime", required: true }),
+        first: t.arg.int(),
+        after: t.arg.string(),
+      },
+      resolve: (local, args, ctx, info) =>
+        local.instance == null
+          ? emptyResourceConnection
+          : resolveObjectSearch(ctx, local.instance.id, args, info),
+    }),
   }),
 });
 
@@ -135,6 +281,10 @@ builder.drizzleObjectField(LocalInstanceRef, "instance", (t) =>
   }),
 );
 
+function instanceLookupForbidden(message: string): GraphQLError {
+  return new GraphQLError(message, { extensions: { code: "FORBIDDEN" } });
+}
+
 builder.queryFields((t) => ({
   localInstanceBySlug: t.drizzleField({
     type: LocalInstanceRef,
@@ -143,6 +293,8 @@ builder.queryFields((t) => ({
       "Get a `LocalInstance` by its slug.  Returns `null` if no " +
       "`LocalInstance` has the given slug.",
     authScopes: { authenticated: true },
+    unauthorizedError: (_root, _args, _ctx, _info, { message }) =>
+      instanceLookupForbidden(message),
     args: {
       slug: t.arg({
         type: "String",
@@ -152,8 +304,19 @@ builder.queryFields((t) => ({
           "that forms the first part of its host name.",
       }),
     },
-    resolve(query, _root, { slug }, ctx) {
-      return ctx.db.query.localInstances.findFirst(query({ where: { slug } }));
+    async resolve(query, _root, { slug }, ctx) {
+      const instance = await ctx.db.query.localInstances.findFirst(
+        query({ where: { slug }, columns: { id: true } }),
+      );
+      if (instance !== undefined) {
+        // Use the same type scopes, but tag denials for the browser lookup.
+        await builder.runAuthScopes(ctx, localInstanceScopes(instance), () =>
+          instanceLookupForbidden(
+            "Not authorized to read fields for LocalInstance",
+          ),
+        );
+      }
+      return instance;
     },
   }),
 }));

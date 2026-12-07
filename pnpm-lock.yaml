@@ -357,6 +357,9 @@ importers:
       '@drfed/models':
         specifier: workspace:*
         version: link:../models
+      '@drfed/search-query':
+        specifier: workspace:*
+        version: link:../search-query
       '@faker-js/faker':
         specifier: 'catalog:'
         version: 10.5.0
@@ -430,6 +433,9 @@ importers:
 
   packages/models:
     dependencies:
+      '@drfed/search-query':
+        specifier: workspace:*
+        version: link:../search-query
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.5.3
@@ -477,6 +483,25 @@ importers:
         specifier: 'catalog:'
         version: 7.0.2
 
+  packages/search-query:
+    dependencies:
+      '@fedify/vocab-runtime':
+        specifier: 'catalog:'
+        version: 2.4.3
+      arcsecond:
+        specifier: ^5.0.0
+        version: 5.0.0
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.0.0
+      tsdown:
+        specifier: 'catalog:'
+        version: 0.22.14(typescript@7.0.2)
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+
   packages/vocab:
     devDependencies:
       '@hyperjump/json-schema':
@@ -503,6 +528,12 @@ importers:
 
   packages/web:
     dependencies:
+      '@drfed/graphql':
+        specifier: workspace:*
+        version: link:../graphql
+      '@drfed/search-query':
+        specifier: workspace:*
+        version: link:../search-query
       '@faker-js/faker':
         specifier: 'catalog:'
         version: 10.5.0
@@ -3044,6 +3075,9 @@ packages:
   ansis@4.3.1:
     resolution: {integrity: sha512-BJ8/l4R5LRE7hW9WdSuGYrLSHi2ynxeFpDFbH0K/CgNeY/tyhk+vO6TYxXC5r5CpUhNVX310xzPsN/H9lCdfOA==}
     engines: {node: '>=14'}
+
+  arcsecond@5.0.0:
+    resolution: {integrity: sha512-J/fHdyadnsIencRsM6oUSsraCKG+Ni9Udcgr/eusxjTzX3SEQtCUQSpP0YtImFPfIK6DdT1nqwN0ng4FqNmwgA==}
 
   argparse@2.0.1:
     resolution: {integrity: sha512-8+9WqebbFzpX9OR+Wa6O29asIogeRMzcGtAINdpMHHyAg10f05aSFVBbcEqGf/PXw1EjAZ+q2/bEBg3DvurK3Q==}
@@ -7142,6 +7176,8 @@ snapshots:
       color-convert: 2.0.1
 
   ansis@4.3.1: {}
+
+  arcsecond@5.0.0: {}
 
   argparse@2.0.1: {}
 

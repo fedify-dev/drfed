@@ -30,7 +30,14 @@ import {
   commitLocalWrite,
   previewLocalWrite,
 } from "@drfed/federation/local-write";
-import { unreadableRevisions } from "@drfed/graphql/readable";
+import {
+  associatedResource,
+  readableAsOfObjectRevision,
+  selectReadableAsOfObjects,
+  unreadableRevisions,
+} from "@drfed/graphql/readable";
+import type { SearchExpressionWire } from "@drfed/graphql/search-expression-wire";
+import { searchObjectsAsOf } from "@drfed/graphql/search-objects";
 import { type Database, schema } from "@drfed/models";
 import { PUBLIC_IRI, ensureResource } from "@drfed/models/resource";
 import {
@@ -41,7 +48,8 @@ import {
 } from "@drfed/models/resource-revision";
 import type { Account } from "@drfed/models/schema";
 import { type Uuid, uuidV7 } from "@drfed/models/uuid";
-import { eq } from "drizzle-orm";
+import { maxExpressionDepth, queryParser } from "@drfed/search-query";
+import { and, eq } from "drizzle-orm";
 
 import { hashSecret } from "./auth/hash.ts";
 import { type TestHarness, withTestHarness } from "./harness.test.ts";
@@ -1163,13 +1171,14 @@ async function receive(
   return { resourceId: resource.id, revisionId: revision.id };
 }
 
-/** Links a revision to an inbound delivery to a local instance. */
+/** @returns The inbound delivery ID after recording a receipt for the revision. */
 async function receipt(
   db: Database,
   revision: Uuid,
   instanceId: Uuid = localInstanceId,
   role: "activity" | "object" = "object",
-): Promise<void> {
+  arrival = Temporal.Now.instant(),
+): Promise<Uuid> {
   const deliveryId = uuidV7();
   await db.insert(schema.activityDeliveries).values({
     id: deliveryId,
@@ -1179,12 +1188,1438 @@ async function receipt(
     verificationResult: "verified",
     inboxUrl: `${ACTOR_IRI}/inbox`,
     body: Buffer.from(""),
-    completed: Temporal.Now.instant(),
+    created: arrival,
+    completed: arrival.add({ seconds: 1 }),
   });
   await db
     .insert(schema.revisionReceipts)
     .values({ deliveryId, revisionId: revision, role });
+  return deliveryId;
 }
+
+describe("LocalInstance.searchObjects", () => {
+  const operation = `
+    query Search($instance: ID!, $expression: SearchExpressionInput!, $asOf: DateTime!, $after: String, $first: Int = 5, $count: Boolean! = true) {
+      node(id: $instance) {
+        ... on LocalInstance {
+          searchObjects(expression: $expression, asOf: $asOf, first: $first, after: $after) {
+            ...SearchCount @include(if: $count)
+            edges {
+              node {
+                revision { id document resource { id iri } }
+              }
+            }
+            pageInfo { endCursor hasNextPage }
+          }
+        }
+      }
+    }
+    fragment SearchCount on ObjectSearchConnection {
+      ... on ObjectSearchConnection { totalCount countAgain: totalCount }
+    }
+  `;
+  const asOf = "2026-11-25T00:00:00Z";
+  const variables = {
+    instance: Buffer.from(`LocalInstance:${localInstanceId}`).toString(
+      "base64",
+    ),
+    expression: { contains: { path: [`${AS}#content`], text: "needle" } },
+    asOf,
+  };
+
+  // Regression test for
+  // https://github.com/fedify-dev/drfed/pull/191#discussion_r4765416519:
+  // a cutoff PostgreSQL cannot read must be rejected as invalid input.
+  it("rejects a cutoff outside the years 0001 to 9999 in UTC", async () => {
+    await withWriter(async ({ auth, query }) => {
+      for (const cutoff of [
+        "0000-01-01T00:00:00Z",
+        "-000001-01-01T00:00:00Z",
+        "+010000-01-01T00:00:00Z",
+        // Year 0001 in its own offset, but year 0000 in UTC.
+        "0001-01-01T00:00:00+01:00",
+      ]) {
+        const result = await query(
+          operation,
+          { ...variables, asOf: cutoff },
+          auth,
+        );
+        assert.deepEqual(
+          (result.errors as { message: string }[] | undefined)?.map(
+            ({ message }) => message,
+          ),
+          ["Object search asOf must be in the years 0001 to 9999 in UTC."],
+          cutoff,
+        );
+      }
+      for (const cutoff of [
+        "0001-01-01T00:00:00Z",
+        "9999-12-31T23:59:59.999999999Z",
+      ]) {
+        const result = await query(
+          operation,
+          { ...variables, asOf: cutoff },
+          auth,
+        );
+        assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+        assert.equal(result.data?.node.searchObjects.totalCount, 0, cutoff);
+      }
+    });
+  });
+
+  it("returns the matched historical revision without falling back after it stops matching", async () => {
+    await withWriter(async ({ harness: { db }, auth, query }) => {
+      const match = await receive(
+        db,
+        `${CAROL}/notes/search-match`,
+        [],
+        "needle",
+      );
+      const arrival = Temporal.Instant.from(asOf);
+      await receipt(db, match.revisionId, localInstanceId, "object", arrival);
+      const newer = await receive(
+        db,
+        `${CAROL}/notes/search-match`,
+        [],
+        "different",
+      );
+      await receipt(
+        db,
+        newer.revisionId,
+        localInstanceId,
+        "object",
+        arrival.add({ seconds: 1 }),
+      );
+
+      const result = await query(operation, variables, auth);
+      assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+      const connection = result.data?.node.searchObjects;
+      assert.ok(connection);
+      assert.equal(connection.totalCount, 1);
+      assert.equal(connection.countAgain, 1);
+      assert.deepEqual(connection.edges, [
+        {
+          node: {
+            revision: {
+              id: revisionId(match.revisionId),
+              document: {
+                "@context": AS,
+                id: `${CAROL}/notes/search-match`,
+                type: "Note",
+                content: "needle",
+                to: [],
+              },
+              resource: {
+                id: globalId("Resource", match.resourceId),
+                iri: `${CAROL}/notes/search-match`,
+              },
+            },
+          },
+        },
+      ]);
+      const { endCursor, hasNextPage } = connection.pageInfo;
+      assert.equal(typeof endCursor, "string");
+      assert.equal(hasNextPage, false);
+
+      const withoutCount = await query(
+        operation,
+        { ...variables, count: false },
+        auth,
+      );
+      assert.equal(withoutCount.errors, undefined);
+      assert.deepEqual(
+        withoutCount.data?.node.searchObjects.edges,
+        connection.edges,
+      );
+      assert.equal(
+        Object.hasOwn(withoutCount.data?.node.searchObjects, "totalCount"),
+        false,
+      );
+
+      const later = {
+        ...variables,
+        asOf: arrival.add({ seconds: 1 }).toString(),
+      };
+      const noFallback = await query(operation, later, auth);
+      assert.equal(noFallback.errors, undefined);
+      assert.equal(noFallback.data?.node.searchObjects.totalCount, 0);
+      assert.deepEqual(noFallback.data?.node.searchObjects.edges, []);
+
+      const wrongCutoff = await query(
+        operation,
+        { ...later, after: endCursor },
+        auth,
+      );
+      assert.match(
+        JSON.stringify(wrongCutoff.errors),
+        /Invalid object search cursor/u,
+      );
+    });
+  });
+
+  it("denies a member of another instance", async () => {
+    await withWriter(async ({ harness: { db }, query }) => {
+      const other = await seedWorkspace(db);
+      const { auth } = await seedViewer(db, { memberOf: other });
+      const result = await query(operation, variables, auth);
+      assert.equal(result.data?.node, null);
+      assert.match(
+        JSON.stringify(result.errors),
+        /Not authorized to read fields for LocalInstance/u,
+      );
+    });
+  });
+
+  it("counts all distinct matches before paging and binds cursors to the search", async () => {
+    await withWriter(async ({ harness: { db }, query }) => {
+      const other = await seedWorkspace(db);
+      // The admin can read both instances, so this exercises cursor scope.
+      const { auth } = await seedViewer(db, { admin: true });
+      const cutoff = Temporal.Instant.from(asOf);
+      const observed = cutoff.subtract({ microseconds: 1 });
+      const matches = [];
+      for (const suffix of ["a", "b", "c"]) {
+        const match = await receive(
+          db,
+          `${CAROL}/notes/${suffix}`,
+          [],
+          "needle",
+        );
+        await receipt(
+          db,
+          match.revisionId,
+          localInstanceId,
+          "object",
+          observed,
+        );
+        matches.push(match);
+      }
+      const expected = matches.sort((left, right) =>
+        right.resourceId.localeCompare(left.resourceId),
+      );
+      await receipt(
+        db,
+        expected.at(-1)!.revisionId,
+        localInstanceId,
+        "object",
+        cutoff,
+      );
+      const nonmatch = await receive(
+        db,
+        `${CAROL}/notes/no-match`,
+        [],
+        "different",
+      );
+      await receipt(
+        db,
+        nonmatch.revisionId,
+        localInstanceId,
+        "object",
+        observed,
+      );
+      const elsewhere = await receive(
+        db,
+        `${CAROL}/notes/elsewhere`,
+        [],
+        "needle",
+      );
+      await receipt(db, elsewhere.revisionId, other, "object", observed);
+
+      let after: string | undefined;
+      let firstCursor: string | undefined;
+      for (const [index, match] of [...expected, undefined].entries()) {
+        const result = await query(
+          operation,
+          { ...variables, first: 1, after },
+          auth,
+        );
+        assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+        const page = result.data?.node.searchObjects;
+        assert.ok(page);
+        assert.equal(page.totalCount, matches.length);
+        assert.equal(page.edges.length, match == null ? 0 : 1);
+        assert.equal(
+          page.edges[0]?.node.revision.id,
+          match && revisionId(match.revisionId),
+        );
+        assert.equal(page.pageInfo.hasNextPage, index < matches.length - 1);
+        after = page.pageInfo.endCursor ?? undefined;
+        firstCursor ??= after;
+      }
+      assert.ok(firstCursor);
+      for (const changed of [
+        { instance: Buffer.from(`LocalInstance:${other}`).toString("base64") },
+        {
+          expression: {
+            contains: { ...variables.expression.contains, text: "different" },
+          },
+        },
+      ]) {
+        const result = await query(
+          operation,
+          { ...variables, ...changed, after: firstCursor },
+          auth,
+        );
+        assert.match(
+          JSON.stringify(result.errors),
+          /Invalid object search cursor/u,
+        );
+      }
+    });
+  });
+
+  it("rejects an over-depth expression at the search field", async () => {
+    await withWriter(async ({ auth, query }) => {
+      let expression: SearchExpressionWire = variables.expression;
+      for (let depth = 0; depth < maxExpressionDepth; depth += 1) {
+        expression = { not: expression };
+      }
+      const result = await query(operation, { ...variables, expression }, auth);
+      assert.equal(result.data?.node, null);
+      assert.match(
+        JSON.stringify(result.errors),
+        /Search expression depth exceeds/u,
+      );
+    });
+  });
+});
+
+it("searchObjectsAsOf enforces instance access without GraphQL scopes", async () => {
+  await withWriter(async ({ harness: { db }, account }) => {
+    const other = await seedWorkspace(db);
+    const match = await receive(
+      db,
+      `${CAROL}/notes/elsewhere`,
+      [PUBLIC_IRI],
+      "needle",
+    );
+    const observed = Temporal.Instant.from("2026-11-25T00:00:00Z");
+    await receipt(db, match.revisionId, other, "object", observed);
+    const parsed = queryParser.run(`.<${AS}#content> ~= "needle"`);
+    if (parsed.isError) assert.fail(parsed.error);
+    const { hits, totalCount } = await searchObjectsAsOf(
+      { db, account },
+      other,
+      observed,
+      parsed.result,
+      { first: 5, includeTotalCount: true },
+    );
+    assert.deepEqual(hits, []);
+    assert.equal(totalCount, 0);
+  });
+});
+
+async function asOfObjects(
+  db: Database,
+  account: Account,
+  instanceId: Uuid,
+  cutoff: Temporal.Instant,
+  onlyRevision?: Uuid,
+) {
+  const point = await db
+    .select({
+      id: schema.resourceRevisions.id,
+      kind: schema.resourceRevisions.kind,
+    })
+    .from(schema.resourceRevisions)
+    .where(
+      and(
+        readableAsOfObjectRevision(
+          { db, account },
+          instanceId,
+          cutoff,
+          schema.resourceRevisions,
+        ),
+        onlyRevision == null
+          ? undefined
+          : eq(schema.resourceRevisions.id, onlyRevision),
+      ),
+    )
+    .orderBy(schema.resourceRevisions.id);
+  const bulk = selectReadableAsOfObjects({ db, account }, instanceId, cutoff);
+  const rows = await db
+    .select({ id: bulk.id, kind: bulk.kind })
+    .from(bulk)
+    .where(onlyRevision == null ? undefined : eq(bulk.id, onlyRevision))
+    .orderBy(bulk.id);
+  assert.deepEqual(rows, point);
+  return rows;
+}
+
+describe("Readable object states at an instance cutoff", () => {
+  it("does not substitute an older readable state for an unreadable selection", async () => {
+    await withWriter(async ({ harness: { db }, account }) => {
+      const admin = await seedViewer(db, { admin: true });
+      const iri = `${ACTOR_IRI}/objects/${uuidV7()}`;
+      const first = await receive(db, iri, [PUBLIC_IRI], "public");
+      const second = await receive(db, iri, [ACTOR_IRI], "private");
+      const cutoff = (await head(db, second.resourceId)).created;
+      await receive(db, iri, [PUBLIC_IRI], "later head");
+      // The typed owner associates the resource, but the legacy readability
+      // rule applies only to the current revision, not historical snapshots.
+      await db.insert(schema.objects).values({
+        id: second.resourceId,
+        actorId: localActorId,
+        type: "Note",
+        contentHtml: "later head",
+      });
+      assert.deepEqual(
+        await unreadableRevisions({ db, account }, [
+          first.revisionId,
+          second.revisionId,
+        ]),
+        new Set([second.revisionId]),
+      );
+      assert.deepEqual(
+        await asOfObjects(db, account, localInstanceId, cutoff),
+        [],
+      );
+      assert.deepEqual(
+        await asOfObjects(db, admin.account, localInstanceId, cutoff),
+        [{ id: second.revisionId, kind: "snapshot" }],
+      );
+    });
+  });
+
+  it("selects the exact received revision and checks instance access separately", async () => {
+    await withWriter(async ({ harness: { db }, account }) => {
+      const other = await seedWorkspace(db);
+      const member = await seedViewer(db, { memberOf: other });
+      const admin = await seedViewer(db, { admin: true });
+      const iri = `${CAROL}/notes/${uuidV7()}`;
+      const first = await receive(db, iri, [ACTOR_IRI], "first");
+      const second = await receive(db, iri, [ACTOR_IRI], "second");
+      const arrival = Temporal.Now.instant().round({
+        smallestUnit: "millisecond",
+      });
+      await receipt(db, first.revisionId, other, "object", arrival);
+      await receipt(db, second.revisionId, localInstanceId, "object", arrival);
+
+      assert.deepEqual(
+        await asOfObjects(
+          db,
+          member.account,
+          other,
+          arrival.subtract({ nanoseconds: 1 }),
+        ),
+        [],
+      );
+      assert.deepEqual(await asOfObjects(db, account, other, arrival), []);
+      for (const viewer of [member.account, admin.account]) {
+        assert.deepEqual(await asOfObjects(db, viewer, other, arrival), [
+          { id: first.revisionId, kind: "snapshot" },
+        ]);
+        assert.deepEqual(
+          await asOfObjects(db, viewer, other, arrival, second.revisionId),
+          [],
+        );
+      }
+      assert.deepEqual(
+        await asOfObjects(db, account, localInstanceId, arrival),
+        [{ id: second.revisionId, kind: "snapshot" }],
+      );
+
+      const later = arrival.add({ seconds: 2 });
+      await receipt(db, second.revisionId, other, "object", later);
+      await receipt(db, second.revisionId, other, "object", later);
+      await receipt(
+        db,
+        first.revisionId,
+        other,
+        "object",
+        later.add({ seconds: 1 }),
+      );
+      assert.deepEqual(await asOfObjects(db, member.account, other, later), [
+        { id: second.revisionId, kind: "snapshot" },
+      ]);
+      assert.deepEqual(
+        await asOfObjects(db, member.account, other, later.add({ seconds: 1 })),
+        [{ id: second.revisionId, kind: "snapshot" }],
+      );
+    });
+  });
+
+  it("selects a local whiteout instead of falling back to its saved document", async () => {
+    await withWriter(async ({ harness: { db }, account, save, change }) => {
+      const [saved] = await save({ type: "Note", content: "before deletion" });
+      const snapshot = await head(db, saved!.id);
+      await change({
+        operation: "delete",
+        actorId: localActorId,
+        objectId: saved!.id,
+        expectedRevisionId: snapshot.id,
+      });
+      const whiteout = await head(db, saved!.id);
+      assert.deepEqual(
+        await asOfObjects(db, account, localInstanceId, snapshot.created),
+        [{ id: snapshot.id, kind: "snapshot" }],
+      );
+      assert.deepEqual(
+        await asOfObjects(db, account, localInstanceId, whiteout.created),
+        [{ id: whiteout.id, kind: "whiteout" }],
+      );
+      assert.deepEqual(
+        await asOfObjects(
+          db,
+          account,
+          localInstanceId,
+          whiteout.created,
+          snapshot.id,
+        ),
+        [],
+      );
+    });
+  });
+});
+
+describe("LocalInstance resource connections", () => {
+  const instanceNodeId = (id: Uuid) =>
+    Buffer.from(`LocalInstance:${id}`).toString("base64");
+  const browseObjects = `
+    query BrowseObjects($instance: ID!, $first: Int!, $after: String, $filter: InstanceResourceFilter) {
+      node(id: $instance) {
+        ... on LocalInstance {
+          objects(first: $first, after: $after, filter: $filter) {
+            totalCount
+            edges { node { id } }
+            pageInfo { endCursor hasNextPage }
+          }
+        }
+      }
+    }
+  `;
+
+  it("uses the backing instance ID for lists, detail lookups, and search", async () => {
+    await withWriter(async ({ harness: { db }, account, auth, query }) => {
+      const localId = uuidV7();
+      const backingId = uuidV7();
+      await db
+        .insert(schema.localInstances)
+        .values({ id: localId, slug: "browse-distinct", expires });
+      await db.insert(schema.instances).values({
+        id: backingId,
+        localId,
+        host: "browse-distinct.drfed.org",
+      });
+      await db.insert(schema.instanceMembers).values({
+        accountId: account.id,
+        instanceId: backingId,
+        accepted: created,
+        created,
+      });
+      const iri = `${CAROL}/notes/distinct-instance`;
+      const received = await receive(db, iri, [], "needle");
+      const arrival = Temporal.Instant.from("2026-11-25T00:00:00Z");
+      await receipt(db, received.revisionId, backingId, "object", arrival);
+      const id = globalId("Resource", received.resourceId);
+      const result = await query(
+        `query DistinctInstance($instance: ID!, $resource: ID!, $iri: IRI!, $asOf: DateTime!) {
+          node(id: $instance) {
+            ... on LocalInstance {
+              objects(first: 5, filter: { observed: { from: $asOf } }) {
+                totalCount edges { node { id } }
+              }
+              resource(id: $resource) { id }
+              resourceByIri(iri: $iri) { id }
+              searchObjects(asOf: $asOf, expression: { contains: { path: ["${AS}#content"], text: "needle" } }) {
+                totalCount edges { node { revision { id } } }
+              }
+            }
+          }
+        }`,
+        {
+          instance: instanceNodeId(localId),
+          resource: id,
+          iri,
+          asOf: arrival.toString(),
+        },
+        auth,
+      );
+      assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+      assert.deepEqual(result.data?.node, {
+        objects: { totalCount: 1, edges: [{ node: { id } }] },
+        resource: { id },
+        resourceByIri: { id },
+        searchObjects: {
+          totalCount: 1,
+          edges: [
+            { node: { revision: { id: revisionId(received.revisionId) } } },
+          ],
+        },
+      });
+    });
+  });
+
+  it("lists saved unsent activities, revision-only objects, and owned collections", async () => {
+    await withWriter(async ({ harness: { db }, auth, query, save }) => {
+      const [activity] = await save(
+        { type: "Like", object: "https://remote.example/notes/example" },
+        ACTIVITY,
+      );
+      const [object] = await save({ type: "Note", content: "saved only" });
+      assert.ok(activity && object);
+      assert.equal(await db.$count(schema.activityDeliveries), 0);
+      assert.equal(
+        await db.$count(schema.objects, eq(schema.objects.id, object.id)),
+        0,
+      );
+
+      const result = await query(
+        `query BrowseInstance($instance: ID!) {
+          node(id: $instance) {
+            ... on LocalInstance {
+              activities(first: 10, filter: { typeIri: "${AS}#Like", actorIri: "${ACTOR_IRI}", origin: LOCAL }) {
+                totalCount edges { node { id kind } }
+              }
+              objects(first: 10) { totalCount edges { node { id kind } } }
+              collections(first: 10, filter: { typeIri: "${AS}#OrderedCollection", actorIri: "${ACTOR_IRI}", origin: LOCAL }) {
+                edges { node { iri kind } }
+              }
+            }
+          }
+        }`,
+        { instance: instanceNodeId(localInstanceId) },
+        auth,
+      );
+      assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+      const instance = result.data?.node;
+      assert.ok(instance);
+      assert.deepEqual(instance.activities, {
+        totalCount: 1,
+        edges: [
+          { node: { id: globalId("Resource", activity.id), kind: "activity" } },
+        ],
+      });
+      assert.deepEqual(instance.objects, {
+        totalCount: 1,
+        edges: [
+          { node: { id: globalId("Resource", object.id), kind: "object" } },
+        ],
+      });
+      assert.ok(
+        instance.collections.edges.some(
+          ({ node }: { node: { iri: string; kind: string } }) =>
+            node.iri === FEATURED_IRI && node.kind === "collection",
+        ),
+      );
+    });
+  });
+
+  it("pages tied objects by resource ID and counts a repeated receipt once", async () => {
+    await withWriter(async ({ harness: { db }, auth, query }) => {
+      const left = await receive(
+        db,
+        `${CAROL}/notes/list-a`,
+        [ACTOR_IRI],
+        "first",
+      );
+      const right = await receive(
+        db,
+        `${CAROL}/notes/list-b`,
+        [ACTOR_IRI],
+        "second",
+      );
+      const [higher, lower] =
+        left.resourceId > right.resourceId ? [left, right] : [right, left];
+      for (const { resourceId, revisionId: observedRevision } of [
+        higher,
+        lower,
+      ]) {
+        await db
+          .update(schema.resources)
+          .set({ created })
+          .where(eq(schema.resources.id, resourceId));
+        await receipt(db, observedRevision);
+      }
+      await receipt(db, lower.revisionId);
+
+      const variables = { instance: instanceNodeId(localInstanceId), first: 1 };
+      const first = await query(browseObjects, variables, auth);
+      assert.equal(first.errors, undefined, JSON.stringify(first.errors));
+      const page = first.data?.node.objects;
+      assert.ok(page);
+      assert.equal(page.totalCount, 2);
+      assert.deepEqual(page.edges, [
+        { node: { id: globalId("Resource", higher.resourceId) } },
+      ]);
+      assert.equal(page.pageInfo.hasNextPage, true);
+      assert.equal(typeof page.pageInfo.endCursor, "string");
+
+      const next = await query(
+        browseObjects,
+        { ...variables, after: page.pageInfo.endCursor },
+        auth,
+      );
+      assert.equal(next.errors, undefined, JSON.stringify(next.errors));
+      assert.equal(next.data?.node.objects.totalCount, 2);
+      assert.deepEqual(next.data?.node.objects.edges, [
+        { node: { id: globalId("Resource", lower.resourceId) } },
+      ]);
+      assert.equal(next.data?.node.objects.pageInfo.hasNextPage, false);
+
+      const wrongKind = await query(
+        browseObjects.replace("objects(", "activities("),
+        { ...variables, after: page.pageInfo.endCursor },
+        auth,
+      );
+      assert.match(
+        JSON.stringify(wrongKind.errors),
+        /Invalid instance resource cursor/u,
+      );
+    });
+  });
+
+  it("does not expose a private receipt through another instance's resource browser", async () => {
+    await withWriter(async ({ harness: { db }, account, auth, query }) => {
+      const other = await seedWorkspace(db);
+      await db.insert(schema.instanceMembers).values({
+        accountId: account.id,
+        instanceId: other,
+        accepted: created,
+        created,
+      });
+      const iri = `${CAROL}/notes/only-a`;
+      const match = await receive(db, iri, [ACTOR_IRI], "private");
+      const asOf = "2026-11-25T00:00:00Z";
+      await receipt(
+        db,
+        match.revisionId,
+        localInstanceId,
+        "object",
+        Temporal.Instant.from(asOf),
+      );
+      const operation = `
+        query PrivateReceipt($instance: ID!, $iri: IRI!, $asOf: DateTime!) {
+          node(id: $instance) {
+            ... on LocalInstance {
+              objects(first: 10) { totalCount edges { node { id } } }
+              resourceByIri(iri: $iri) { id }
+              searchObjects(asOf: $asOf, expression: {
+                contains: { path: ["${AS}#content"], text: "private" }
+              }) {
+                totalCount edges { node { revision { id } } }
+              }
+            }
+          }
+        }`;
+
+      const { auth: adminAuth } = await seedViewer(db, { admin: true });
+      const id = globalId("Resource", match.resourceId);
+      for (const viewer of [auth, adminAuth]) {
+        const inOwner = await query(
+          operation,
+          { instance: instanceNodeId(localInstanceId), iri, asOf },
+          viewer,
+        );
+        assert.equal(inOwner.errors, undefined, JSON.stringify(inOwner.errors));
+        assert.deepEqual(inOwner.data?.node, {
+          objects: { totalCount: 1, edges: [{ node: { id } }] },
+          resourceByIri: { id },
+          searchObjects: {
+            totalCount: 1,
+            edges: [
+              { node: { revision: { id: revisionId(match.revisionId) } } },
+            ],
+          },
+        });
+      }
+
+      const { auth: otherAuth } = await seedViewer(db, { memberOf: other });
+      for (const viewer of [auth, otherAuth, adminAuth]) {
+        const elsewhere = await query(
+          operation,
+          { instance: instanceNodeId(other), iri, asOf },
+          viewer,
+        );
+        assert.equal(
+          elsewhere.errors,
+          undefined,
+          JSON.stringify(elsewhere.errors),
+        );
+        assert.deepEqual(elsewhere.data?.node, {
+          objects: { totalCount: 0, edges: [] },
+          resourceByIri: null,
+          searchObjects: { totalCount: 0, edges: [] },
+        });
+      }
+    });
+  });
+});
+
+describe("LocalInstance resource filters", () => {
+  it("filters by readable metadata, origin, and three distinct clocks", async () => {
+    await withWriter(async ({ harness: { db }, auth, query, save }) => {
+      const [local] = await save({ type: "Article", content: "local draft" });
+      assert.ok(local);
+      const iri = `${CAROL}/notes/filtered`;
+      const remote = await ensureResource(db, iri);
+      const revision = await appendResourceRevision(db, {
+        resourceId: remote.id,
+        resourceKind: "object",
+        expectedRevisionId: null,
+        kind: "snapshot",
+        capture: "received",
+        document: {
+          "@context": AS,
+          id: iri,
+          type: "Note",
+          attributedTo: CAROL,
+          published: ["2026-01-01T00:00:00Z", "2026-03-01T00:00:00Z"],
+        },
+      });
+      await db
+        .update(schema.resources)
+        .set({ created: Temporal.Instant.from("2026-02-01T00:00:00Z") })
+        .where(eq(schema.resources.id, remote.id));
+      await receipt(
+        db,
+        revision.id,
+        localInstanceId,
+        "object",
+        Temporal.Instant.from("2026-03-01T00:00:00Z"),
+      );
+      const operation = `query Filter($instance: ID!, $filter: InstanceResourceFilter!, $after: String) {
+        node(id: $instance) { ... on LocalInstance {
+          objects(first: 1, filter: $filter, after: $after) {
+            totalCount edges { node { id } } pageInfo { endCursor }
+          }
+        } }
+      }`;
+      const instance = Buffer.from(`LocalInstance:${localInstanceId}`).toString(
+        "base64",
+      );
+      const load = async (filter: Record<string, unknown>, after?: string) => {
+        const result = await query(
+          operation,
+          { instance, filter, after },
+          auth,
+        );
+        assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+        return result.data?.node.objects;
+      };
+      const january = {
+        from: "2026-01-01T00:00:00Z",
+        before: "2026-02-01T00:00:00Z",
+      };
+      const filter = {
+        typeIri: `${AS}#Note`,
+        actorIri: CAROL,
+        origin: "REMOTE",
+        published: january,
+        registered: { from: "2026-02-01T00:00:00Z" },
+        observed: { from: "2026-03-01T00:00:00Z" },
+      };
+      const page = await load(filter);
+      assert.equal(page.totalCount, 1);
+      assert.deepEqual(page.edges, [
+        { node: { id: globalId("Resource", remote.id) } },
+      ]);
+      assert.equal(
+        (
+          await load({
+            published: {
+              from: "2026-02-01T00:00:00Z",
+              before: "2026-03-01T00:00:00Z",
+            },
+          })
+        ).totalCount,
+        0,
+      );
+      assert.equal(
+        (await load({ ...filter, registered: january })).totalCount,
+        0,
+      );
+      assert.equal(
+        (await load({ ...filter, observed: january })).totalCount,
+        0,
+      );
+      assert.equal(
+        (await load({ ...filter, actorIri: ACTOR_IRI })).totalCount,
+        0,
+      );
+      assert.equal(
+        (await load({ ...filter, typeIri: `${AS}#Article` })).totalCount,
+        0,
+      );
+      assert.deepEqual(
+        (
+          await load({
+            origin: "LOCAL",
+            actorIri: ACTOR_IRI,
+            typeIri: `${AS}#Article`,
+          })
+        ).edges,
+        [{ node: { id: globalId("Resource", local.id) } }],
+      );
+      const next = await load(filter, page.pageInfo.endCursor);
+      assert.equal(next.totalCount, 1);
+      assert.deepEqual(next.edges, []);
+      const changed = await query(
+        operation,
+        {
+          instance,
+          filter: { ...filter, origin: "LOCAL" },
+          after: page.pageInfo.endCursor,
+        },
+        auth,
+      );
+      assert.match(
+        JSON.stringify(changed.errors),
+        /Invalid instance resource cursor/u,
+      );
+
+      // The latest revision is not readable here, but the resource still is.
+      const other = await seedWorkspace(db);
+      const hidden = await receive(db, iri, [], "private elsewhere");
+      await receipt(db, hidden.revisionId, other);
+      assert.equal((await load({ typeIri: `${AS}#Note` })).totalCount, 0);
+      assert.equal((await load({ origin: "REMOTE" })).totalCount, 1);
+    });
+  });
+});
+
+describe("LocalInstance.resource", () => {
+  const operation = `
+    query InstanceResource($instance: ID!, $resource: ID!, $checkGlobal: Boolean! = true) {
+      scoped: node(id: $instance) {
+        ... on LocalInstance {
+          resource(id: $resource) {
+            id
+            detail { __typename }
+            currentRevision { document }
+          }
+        }
+      }
+      global: node(id: $resource) @include(if: $checkGlobal) { id }
+    }
+  `;
+  const instanceId = (id: Uuid) =>
+    Buffer.from(`LocalInstance:${id}`).toString("base64");
+
+  it("opens a revision-only resource only through its associated instance", async () => {
+    await withWriter(async ({ harness: { db }, account, auth, query }) => {
+      const other = await seedWorkspace(db);
+      await db.insert(schema.instanceMembers).values({
+        accountId: account.id,
+        instanceId: other,
+        accepted: created,
+        created,
+      });
+      const received = await receive(
+        db,
+        `${CAROL}/notes/scoped-detail`,
+        [ACTOR_IRI],
+        "private snapshot",
+      );
+      await receipt(db, received.revisionId);
+      const resource = globalId("Resource", received.resourceId);
+      const variables = { instance: instanceId(localInstanceId), resource };
+      const owner = await query(operation, variables, auth);
+      assert.equal(owner.errors, undefined, JSON.stringify(owner.errors));
+      assert.equal(owner.data?.scoped.resource.id, resource);
+      assert.equal(owner.data?.scoped.resource.detail, null);
+      assert.equal(
+        owner.data?.scoped.resource.currentRevision.document.content,
+        "private snapshot",
+      );
+
+      const elsewhere = await query(
+        operation,
+        { ...variables, instance: instanceId(other) },
+        auth,
+      );
+      assert.equal(
+        elsewhere.errors,
+        undefined,
+        JSON.stringify(elsewhere.errors),
+      );
+      assert.deepEqual(elsewhere.data, {
+        scoped: { resource: null },
+        global: { id: resource },
+      });
+
+      const unknown = await query(
+        operation,
+        {
+          ...variables,
+          resource: globalId("Resource", uuidV7()),
+          checkGlobal: false,
+        },
+        auth,
+      );
+      assert.equal(unknown.errors, undefined, JSON.stringify(unknown.errors));
+      assert.equal(unknown.data?.scoped.resource, null);
+
+      const { auth: otherAuth } = await seedViewer(db, { memberOf: other });
+      const denied = await query(
+        operation,
+        { ...variables, checkGlobal: false },
+        otherAuth,
+      );
+      assert.deepEqual(denied.data, { scoped: null });
+      assert.match(
+        JSON.stringify(denied.errors),
+        /Not authorized to read fields for LocalInstance/u,
+      );
+    });
+  });
+});
+
+describe("LocalInstance.resourceByIri", () => {
+  it("uses the exact IRI and does not turn references into instance resources", async () => {
+    await withWriter(
+      async ({ harness: { db }, account, auth, query, save }) => {
+        const other = await seedWorkspace(db);
+        await db.insert(schema.instanceMembers).values({
+          accountId: account.id,
+          instanceId: other,
+          accepted: created,
+          created,
+        });
+        const iri = `${CAROL}/notes/Dürst`;
+        const received = await receive(db, iri, [ACTOR_IRI], "saved remotely");
+        await receipt(db, received.revisionId);
+        const reference = `${CAROL}/notes/reference-only`;
+        await save({ type: "Like", object: reference }, ACTIVITY);
+        // Even a registry row for the target is not association evidence.
+        await ensureResource(db, reference);
+
+        const operation = `
+        query InstanceResourceByIri($instance: ID!, $iri: IRI!) {
+          node(id: $instance) {
+            ... on LocalInstance {
+              resourceByIri(iri: $iri) {
+                id iri detail { __typename } currentRevision { document }
+              }
+            }
+          }
+        }
+      `;
+        const lookup = async (id: Uuid, address: string) => {
+          const result = await query(
+            operation,
+            {
+              instance: Buffer.from(`LocalInstance:${id}`).toString("base64"),
+              iri: address,
+            },
+            auth,
+          );
+          assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+          assert.ok(result.data?.node);
+          return result.data.node.resourceByIri;
+        };
+
+        const match = await lookup(localInstanceId, iri);
+        assert.equal(match.id, globalId("Resource", received.resourceId));
+        assert.equal(match.iri, iri);
+        assert.equal(match.detail, null);
+        assert.equal(match.currentRevision.document.content, "saved remotely");
+        for (const [id, address] of [
+          [other, iri],
+          [localInstanceId, iri.replace("ü", "%C3%BC")],
+          [localInstanceId, reference],
+          [localInstanceId, `${CAROL}/notes/unknown`],
+        ] as const) {
+          assert.equal(await lookup(id, address), null);
+        }
+      },
+    );
+  });
+});
+
+it("only confirms related links to resources in the requested instance", async () => {
+  await withWriter(async ({ harness: { db }, account, auth, query }) => {
+    const other = await seedWorkspace(db);
+    await db.insert(schema.instanceMembers).values({
+      accountId: account.id,
+      instanceId: other,
+      accepted: created,
+      created,
+    });
+    const here = await receive(db, `${CAROL}/notes/link-here`, [], "here");
+    const there = await receive(db, `${CAROL}/notes/link-there`, [], "there");
+    await receipt(db, here.revisionId);
+    await receipt(db, there.revisionId, other);
+    const hereId = globalId("Resource", here.resourceId);
+    const thereId = globalId("Resource", there.resourceId);
+    const result = await query(
+      `query ScopedLinks($ids: [ID!]!, $other: ID!) {
+        here: localInstanceBySlug(slug: "test-instance") {
+          resourcesByIds(ids: $ids) { id }
+        }
+        there: node(id: $other) {
+          ... on LocalInstance { resourcesByIds(ids: $ids) { id } }
+        }
+      }`,
+      {
+        ids: [hereId, thereId, hereId, globalId("Resource", uuidV7())],
+        other: Buffer.from(`LocalInstance:${other}`).toString("base64"),
+      },
+      auth,
+    );
+    assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+    assert.deepEqual(result.data, {
+      here: { resourcesByIds: [{ id: hereId }] },
+      there: { resourcesByIds: [{ id: thereId }] },
+    });
+  });
+});
+
+it("reports local ownership and exact delivery evidence only in the requested instance", async () => {
+  await withWriter(async ({ harness: { db }, account, auth, query, save }) => {
+    const other = await seedWorkspace(db);
+    await db.insert(schema.instanceMembers).values({
+      accountId: account.id,
+      instanceId: other,
+      accepted: created,
+      created,
+    });
+    const [local] = await save({ type: "Note", content: "locally owned" });
+    assert.ok(local);
+    const iri = `${CAROL}/notes/instance-evidence`;
+    const first = await receive(db, iri, [], "first");
+    const second = await receive(db, iri, [], "second");
+    const hereDelivery = await receipt(db, first.revisionId);
+    const thereDelivery = await receipt(db, second.revisionId, other);
+    await receipt(
+      db,
+      second.revisionId,
+      localInstanceId,
+      "object",
+      Temporal.Now.instant().subtract({ seconds: 60 }),
+    );
+
+    const evidence = async (
+      instanceId: Uuid,
+      resourceId: Uuid,
+      deliveryId: Uuid,
+    ) => {
+      const result = await query(
+        `query ResourceEvidence($instance: ID!, $resource: ID!, $delivery: ID!) {
+          node(id: $instance) {
+            ... on LocalInstance {
+              resourceEvidence(id: $resource) {
+                ownedLocally
+                latestObservation { sequence deliveryId }
+              }
+              activityDelivery(id: $delivery) { uuid direction }
+            }
+          }
+        }`,
+        {
+          instance: Buffer.from(`LocalInstance:${instanceId}`).toString(
+            "base64",
+          ),
+          resource: globalId("Resource", resourceId),
+          delivery: Buffer.from(`ActivityDelivery:${deliveryId}`).toString(
+            "base64",
+          ),
+        },
+        auth,
+      );
+      assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+      assert.ok(result.data?.node);
+      return result.data.node;
+    };
+    const deliveryNodeId = (id: Uuid) =>
+      Buffer.from(`ActivityDelivery:${id}`).toString("base64");
+    assert.deepEqual(await evidence(localInstanceId, local.id, hereDelivery), {
+      resourceEvidence: { ownedLocally: true, latestObservation: null },
+      activityDelivery: { uuid: hereDelivery, direction: "inbound" },
+    });
+    assert.equal(
+      (await evidence(other, local.id, hereDelivery)).resourceEvidence,
+      null,
+    );
+    assert.deepEqual(
+      await evidence(localInstanceId, first.resourceId, thereDelivery),
+      {
+        resourceEvidence: {
+          ownedLocally: false,
+          latestObservation: {
+            sequence: 1,
+            deliveryId: deliveryNodeId(hereDelivery),
+          },
+        },
+        activityDelivery: null,
+      },
+    );
+    assert.deepEqual(await evidence(other, first.resourceId, thereDelivery), {
+      resourceEvidence: {
+        ownedLocally: false,
+        latestObservation: {
+          sequence: 2,
+          deliveryId: deliveryNodeId(thereDelivery),
+        },
+      },
+      activityDelivery: { uuid: thereDelivery, direction: "inbound" },
+    });
+  });
+});
+
+// Regression test for
+// https://github.com/fedify-dev/drfed/pull/191#discussion_r4777447176:
+// a sent local activity's details must show the deliveries it was sent in.
+it("lists the deliveries this instance sent an activity in", async () => {
+  await withWriter(async ({ harness: { db }, account, auth, query }) => {
+    const other = await seedWorkspace(db);
+    await db.insert(schema.instanceMembers).values({
+      accountId: account.id,
+      instanceId: other,
+      accepted: created,
+      created,
+    });
+    const createdObject = await query(
+      `mutation Create($actor: ID!, $addressing: AddressingInput!) {
+        createObject(actor: $actor, contentHtml: "<p>Sent</p>", addressing: $addressing) {
+          ... on Object { uuid }
+        }
+      }`,
+      {
+        actor: globalId("Actor", localActorId),
+        addressing: { to: [PUBLIC_IRI] },
+      },
+      auth,
+    );
+    assert.equal(
+      createdObject.errors,
+      undefined,
+      JSON.stringify(createdObject.errors),
+    );
+    assert.ok(createdObject.data);
+    const objectId: Uuid = createdObject.data.createObject.uuid;
+    const activity = await db.query.activities.findFirst({
+      where: { objectId },
+      with: { resource: { columns: { iri: true } } },
+    });
+    assert.ok(activity?.resource);
+    const activityIri = activity.resource.iri;
+    const at = (second: number) =>
+      Temporal.Instant.from(`2026-09-01T00:00:0${second}Z`);
+    const outbound = async (
+      values: Partial<typeof schema.activityDeliveries.$inferInsert> & {
+        created: Temporal.Instant;
+      },
+    ) => {
+      const id = uuidV7();
+      await db.insert(schema.activityDeliveries).values({
+        id,
+        instanceId: localInstanceId,
+        actorId: localActorId,
+        direction: "outbound",
+        status: "sent",
+        statusCode: 202,
+        inboxUrl: "https://remote.example/inbox",
+        activityIri,
+        completed: values.created.add({ seconds: 1 }),
+        ...values,
+      });
+      return id;
+    };
+    const byId = await outbound({ activityId: activity.id, created: at(1) });
+    // Recorded when the activity could not be looked up; only its IRI ties it.
+    const byIri = await outbound({ activityId: null, created: at(3) });
+    await outbound({
+      activityIri: `${activityIri}#another`,
+      created: at(4),
+    });
+    await outbound({
+      instanceId: other,
+      activityId: activity.id,
+      created: at(5),
+    });
+    await db.insert(schema.activityDeliveries).values({
+      id: uuidV7(),
+      instanceId: localInstanceId,
+      direction: "inbound",
+      status: "received",
+      verificationResult: "verified",
+      inboxUrl: `${ACTOR_IRI}/inbox`,
+      activityIri,
+      activityId: activity.id,
+      body: Buffer.from(""),
+      created: at(2),
+      completed: at(2),
+    });
+
+    const evidence = async (resourceId: Uuid) => {
+      const result = await query(
+        `query Sent($resource: ID!) {
+          localInstanceBySlug(slug: "test-instance") {
+            resourceEvidence(id: $resource) {
+              latestObservation { sequence }
+              outboundDeliveries {
+                totalCount
+                recent { uuid direction inboxUrl }
+              }
+            }
+          }
+        }`,
+        { resource: globalId("Resource", resourceId) },
+        auth,
+      );
+      assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+      assert.ok(result.data);
+      return result.data.localInstanceBySlug.resourceEvidence;
+    };
+    const sent = (uuid: Uuid) => ({
+      uuid,
+      direction: "outbound",
+      inboxUrl: "https://remote.example/inbox",
+    });
+    assert.deepEqual(await evidence(activity.id), {
+      latestObservation: null,
+      outboundDeliveries: { totalCount: 2, recent: [sent(byIri), sent(byId)] },
+    });
+    assert.deepEqual(await evidence(objectId), {
+      latestObservation: null,
+      outboundDeliveries: null,
+    });
+  });
+});
+
+async function associatedResources(
+  db: Database,
+  instanceId: Uuid,
+  kind: "activity" | "object" | "collection" = "object",
+) {
+  const rows = await db
+    .select({ id: schema.resources.id })
+    .from(schema.resources)
+    .where(
+      and(
+        eq(schema.resources.kind, kind),
+        associatedResource(instanceId, schema.resources.id),
+      ),
+    );
+  return rows.map(({ id }) => id).sort();
+}
+
+describe("Instance association for stored resources", () => {
+  it("includes a saved revision-only object in its owner's instance", async () => {
+    await withWriter(async ({ harness: { db }, save }) => {
+      const [saved] = await save({ type: "Note", content: "unsent" });
+      const other = await seedWorkspace(db);
+      assert.ok(saved != null);
+      assert.equal(
+        await db.$count(schema.objects, eq(schema.objects.id, saved.id)),
+        0,
+      );
+      assert.equal(await db.$count(schema.activityDeliveries), 0);
+      assert.deepEqual(await associatedResources(db, localInstanceId), [
+        saved.id,
+      ]);
+      assert.deepEqual(await associatedResources(db, other), []);
+    });
+  });
+
+  it("includes revision-only activities and owned collections in the owner's instance", async () => {
+    await withWriter(async ({ harness: { db }, save }) => {
+      const other = await seedWorkspace(db);
+      const [saved] = await save(
+        { type: "Like", object: "https://remote.example/notes/example" },
+        ACTIVITY,
+      );
+      assert.ok(saved != null);
+      assert.deepEqual(
+        await associatedResources(db, localInstanceId, "activity"),
+        [saved.id],
+      );
+      assert.deepEqual(await associatedResources(db, other, "activity"), []);
+      const featured = await db.query.resources.findFirst({
+        where: { iri: FEATURED_IRI },
+      });
+      assert.ok(featured != null);
+      const collections = await associatedResources(
+        db,
+        localInstanceId,
+        "collection",
+      );
+      assert.ok(collections.includes(featured.id));
+      assert.deepEqual(await associatedResources(db, other, "collection"), []);
+    });
+  });
+
+  it("uses typed ownership for legacy objects and their activities", async () => {
+    await withWriter(async ({ harness: { db } }) => {
+      await seedRemoteActor(db);
+      const localId = uuidV7();
+      const localActivityId = uuidV7();
+      const remoteId = uuidV7();
+      await seedObjects(db, [
+        {
+          id: localId,
+          actorId: localActorId,
+          activityId: localActivityId,
+          type: "Note",
+          iri: `https://test-instance.drfed.org/notes/${localId}`,
+          contentHtml: "local",
+        },
+        {
+          id: remoteId,
+          actorId: remoteActorId,
+          type: "Note",
+          iri: `https://remote.example.com/notes/${remoteId}`,
+          contentHtml: "remote",
+        },
+      ]);
+      assert.deepEqual(await associatedResources(db, localInstanceId), [
+        localId,
+      ]);
+      assert.deepEqual(
+        await associatedResources(db, localInstanceId, "activity"),
+        [localActivityId],
+      );
+    });
+  });
+
+  it("excludes a cached public object without receipt or ownership evidence", async () => {
+    await withWriter(async ({ harness: { db }, save }) => {
+      const [saved] = await save({ type: "Note", content: "locally owned" });
+      const cached = await receive(
+        db,
+        `${CAROL}/notes/${uuidV7()}`,
+        [PUBLIC_IRI],
+        "public but not received here",
+      );
+      assert.ok(saved != null);
+      assert.deepEqual(
+        await unreadableRevisions({ db }, [cached.revisionId]),
+        new Set(),
+      );
+      assert.deepEqual(await associatedResources(db, localInstanceId), [
+        saved.id,
+      ]);
+    });
+  });
+
+  it("excludes a private object from B even for a viewer who can read it through A", async () => {
+    await withWriter(async ({ harness: { db }, account }) => {
+      const other = await seedWorkspace(db);
+      await db.insert(schema.instanceMembers).values({
+        accountId: account.id,
+        instanceId: other,
+        accepted: created,
+        created,
+      });
+      const remote = await receive(
+        db,
+        `${CAROL}/notes/${uuidV7()}`,
+        [ACTOR_IRI],
+        "received only in A",
+      );
+      await receipt(db, remote.revisionId);
+      assert.deepEqual(
+        await unreadableRevisions({ db, account }, [remote.revisionId]),
+        new Set(),
+      );
+      assert.deepEqual(await associatedResources(db, localInstanceId), [
+        remote.resourceId,
+      ]);
+      assert.deepEqual(await associatedResources(db, other), []);
+    });
+  });
+});
 
 /**
  * Saves a local activity that embeds a document as its `object`, with the

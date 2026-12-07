@@ -20,9 +20,11 @@ import {
   type RouteDefinition,
   type RouteSectionProps,
   query,
+  revalidate,
+  useSearchParams,
 } from "@solidjs/router";
-import { graphql } from "relay-runtime";
-import { For, Show } from "solid-js";
+import { fetchQuery, graphql } from "relay-runtime";
+import { ErrorBoundary, For, Show, Suspense, createSignal } from "solid-js";
 import {
   createPreloadedQuery,
   loadQuery,
@@ -31,7 +33,17 @@ import {
 
 import { ActorCard } from "~/components/ActorCard.tsx";
 import { CopyButton } from "~/components/CopyButton.tsx";
-import { InstanceActivityLog } from "~/components/InstanceActivityLog.tsx";
+import {
+  InstanceActivityLog,
+  LinkedInstanceDelivery,
+} from "~/components/InstanceActivityLog.tsx";
+import { InstanceObjectSearch } from "~/components/InstanceObjectSearch.tsx";
+import {
+  InstanceResources,
+  resourceView,
+  resourceViews,
+} from "~/components/InstanceResources.tsx";
+import { LoadingIndicator } from "~/components/LoadingIndicator.tsx";
 
 import type { InstanceDetailQuery } from "./__generated__/InstanceDetailQuery.graphql.ts";
 
@@ -40,7 +52,9 @@ import styles from "~/styles/instance.module.css";
 // Temp Query to show first 100.
 const instanceDetailQuery = graphql`
   query InstanceDetailQuery($slug: String!) {
-    localInstanceBySlug(slug: $slug) {
+    localInstanceBySlug(slug: $slug) @catch(to: RESULT) {
+      id
+      slug
       instance {
         ...ActivityLogTimeline_instance
         id
@@ -97,17 +111,90 @@ export const route = {
 } satisfies RouteDefinition;
 
 export default function InstanceDetailPage(props: RouteSectionProps) {
+  const environment = useRelayEnvironment();
+  const [retrying, setRetrying] = createSignal(false);
+  // A failed response is stored like any other, and the preload's
+  // store-or-network policy would hand it back without a request.  Fetch
+  // the instance again first, so that the preload reads the new response.
+  const retry = async (reset: () => void) => {
+    const { slug } = props.params;
+    if (slug !== undefined) {
+      setRetrying(true);
+      try {
+        await fetchQuery<InstanceDetailQuery>(
+          environment(),
+          instanceDetailQuery,
+          { slug },
+          { fetchPolicy: "network-only" },
+        ).toPromise();
+      } catch {
+        // The preload reports the failure again.
+      } finally {
+        setRetrying(false);
+      }
+      void revalidate(loadInstanceDetailQuery.keyFor(slug));
+    }
+    reset();
+  };
+  return (
+    <ErrorBoundary
+      fallback={(_, reset) => (
+        <main class={styles.page}>
+          <A class={styles.backLink} href="/workspace">
+            ← All instances
+          </A>
+          <p role="alert">
+            Could not load the instance.{" "}
+            <button
+              type="button"
+              disabled={retrying()}
+              onClick={() => void retry(reset)}
+            >
+              {retrying() ? "Retrying…" : "Retry"}
+            </button>
+          </p>
+        </main>
+      )}
+    >
+      <Suspense fallback={<LoadingIndicator label="Loading instance…" />}>
+        <InstanceDetail slug={props.params.slug} />
+      </Suspense>
+    </ErrorBoundary>
+  );
+}
+
+function InstanceDetail(props: { slug: string | undefined }) {
   const data = createPreloadedQuery<InstanceDetailQuery>(
     instanceDetailQuery,
     () => {
-      if (props.params.slug === undefined) {
+      if (props.slug === undefined) {
         throw new Error("Missing slug route parameter.");
       }
-      return loadInstanceDetailQuery(props.params.slug);
+      return loadInstanceDetailQuery(props.slug);
     },
   );
-
-  const instanceData = () => data()?.localInstanceBySlug?.instance;
+  const [search, setSearch] = useSearchParams();
+  const activeView = () => resourceView(search.view);
+  const local = () => {
+    const result = data()?.localInstanceBySlug;
+    if (result?.ok === false) {
+      const forbidden =
+        result.errors.length > 0 &&
+        result.errors.every(
+          (error) =>
+            typeof error === "object" &&
+            error !== null &&
+            "extensions" in error &&
+            typeof error.extensions === "object" &&
+            error.extensions !== null &&
+            "code" in error.extensions &&
+            error.extensions.code === "FORBIDDEN",
+        );
+      if (!forbidden) throw new Error("Could not load the instance.");
+    }
+    return result?.ok === true ? result.value : undefined;
+  };
+  const instanceData = () => local()?.instance;
 
   return (
     <Show
@@ -117,7 +204,11 @@ export default function InstanceDetailPage(props: RouteSectionProps) {
           <A class={styles.backLink} href="/workspace">
             <span aria-hidden="true">←</span> All instances
           </A>
-          <p>Instance not found.</p>
+          <p>
+            {data()?.localInstanceBySlug.ok === false
+              ? "You do not have access to this instance."
+              : "Instance not found."}
+          </p>
         </main>
       }
     >
@@ -132,6 +223,17 @@ export default function InstanceDetailPage(props: RouteSectionProps) {
           <header class={styles.header}>
             <h1>{instance().host}</h1>
           </header>
+
+          <Show
+            when={typeof search.delivery === "string" && search.delivery}
+            keyed
+          >
+            {(id) => (
+              <Show when={local()?.slug} keyed>
+                {(slug) => <LinkedInstanceDelivery slug={slug} id={id} />}
+              </Show>
+            )}
+          </Show>
 
           <section class={styles.toolbar}>
             <A
@@ -169,6 +271,44 @@ export default function InstanceDetailPage(props: RouteSectionProps) {
               </For>
             </dl>
           </section>
+
+          <section class={styles.details} aria-labelledby="resources-title">
+            <h2 id="resources-title">Resources</h2>
+            <fieldset class={styles.resourceViews} aria-label="Resource kind">
+              <For each={resourceViews}>
+                {(view) => (
+                  <button
+                    type="button"
+                    class={styles.resourceButton}
+                    aria-pressed={activeView() === view}
+                    onClick={() => {
+                      setSearch({ view });
+                    }}
+                  >
+                    {view[0]?.toUpperCase()}
+                    {view.slice(1)}
+                  </button>
+                )}
+              </For>
+            </fieldset>
+            <Show when={local()} keyed>
+              {(workspace) => (
+                <Show when={activeView()} keyed>
+                  {(view) => (
+                    <InstanceResources
+                      id={workspace.id}
+                      slug={workspace.slug}
+                      view={view}
+                    />
+                  )}
+                </Show>
+              )}
+            </Show>
+          </section>
+
+          <Show when={local()?.slug} keyed>
+            {(slug) => <InstanceObjectSearch slug={slug} view={activeView()} />}
+          </Show>
 
           <section class={styles.actors} aria-labelledby="actors-title">
             <header class={styles.sectionHeader}>
