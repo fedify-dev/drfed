@@ -269,22 +269,20 @@ the stored document.
 
 A revision without a row has not been expanded yet: it was stored before
 expansions were, or is an embedded object captured without one.
-`drfed-migrate --expand-revisions`, or `mise run expand:revisions` for a
-development store, records them through `backfillExpansions()` in
-`@drfed/federation/expansion-backfill`.  It runs outside transactions,
-loads remote contexts with Fedify's document loader, reusing each context it
-loaded for the rest of the run and trying one that failed again for the next
-revision that needs it, up to three times a run, and keeps a row another
-writer recorded first, so it may run again.  It expands an embedded object
-from the first revision of the activity that first carried it, the
-`activity_id` of its typed row, and records a failure when that revision is
-missing or no longer holds the same object.  It takes the object's node from
-the activity's recorded expansion, recording that first, so the two agree
-even when a remote context changed between runs.  With `--retry-failed`
-(`retryFailed`), it then expands again every snapshot whose row is `failed`
-and replaces the row, retrying a failed activity's row before an object taken
-from it; an `unavailable` revision has no document to retry.  Startup never
-runs it.
+`drfed-migrate --expand-revisions` records them through `backfillExpansions()`
+in `@drfed/federation/expansion-backfill`.  It runs outside transactions, loads
+remote contexts with Fedify's document loader, reusing each context it loaded
+for the rest of the run and trying one that failed again for the next revision
+that needs it, up to three times a run, and keeps a row another writer recorded
+first, so it may run again.  It expands an embedded object from the first
+revision of the activity that first carried it, the `activity_id` of its typed
+row, and records a failure when that revision is missing or no longer holds the
+same object.  It takes the object's node from the activity's recorded
+expansion, recording that first, so the two agree even when a remote context
+changed between runs.  With `--retry-failed` (`retryFailed`), it then expands
+again every snapshot whose row is `failed` and replaces the row, retrying a
+failed activity's row before an object taken from it; an `unavailable` revision
+has no document to retry.  Startup never runs it.
 
 
 Legacy capture and upgrades

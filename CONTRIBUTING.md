@@ -181,11 +181,6 @@ it again, or seed another one with `--data-path`.  `mise run seed:reset` keeps
 the store's lock file, refuses while `mise run dev` has the store open, and
 leaves a directory that is not a PGlite store as it is.
 
-`mise run expand:revisions` records the JSON-LD expansions of revisions that
-have none in that store, such as one created before expansions were stored.
-Stop `mise run dev` first.  It runs `drfed-migrate --expand-revisions`, which
-may run again safely.
-
 
 Runtime and packaging expectations
 ----------------------------------
