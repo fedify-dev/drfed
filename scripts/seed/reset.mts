@@ -16,7 +16,8 @@
 
 // Empties a development PGlite store so that it can be seeded again.  Run
 // it through `mise run seed:reset` while `mise run dev` is stopped: it takes
-// the store's lock, which a running server holds.
+// the store's lock, which a running server holds.  It is a development tool:
+// never point it at a store that holds data to keep.
 //
 // oxlint-disable no-console no-await-in-loop
 import { readdir, rm } from "node:fs/promises";
@@ -67,9 +68,11 @@ export async function resetStore(dataPath: string): Promise<ResetOutcome> {
   const lock = await lockPersistentPglite(dataPath);
   try {
     for (const entry of await readdir(lock.dataPath)) {
-      if (entry === LOCK_FILE) continue;
+      if (entry === LOCK_FILE || entry === VERSION_FILE) continue;
       await rm(join(lock.dataPath, entry), { recursive: true, force: true });
     }
+    // Last, so that a reset that fails partway still finds a store to retry.
+    await rm(join(lock.dataPath, VERSION_FILE), { force: true });
   } finally {
     await lock.release();
   }
@@ -81,7 +84,13 @@ async function main(): Promise<void> {
   const outcome = await resetStore(dataPath);
   if (outcome === "missing") console.log(`${dataPath} does not exist.`);
   else if (outcome === "empty") console.log(`${dataPath} is already empty.`);
-  else console.log(`Emptied ${dataPath}; run mise run seed to seed it again.`);
+  else {
+    const seed =
+      dataPath === DEFAULT_DATA_PATH
+        ? "mise run seed"
+        : `mise run seed --data-path ${JSON.stringify(dataPath)}`;
+    console.log(`Emptied ${dataPath}; run ${seed} to seed it again.`);
+  }
 }
 
 if (import.meta.main) {
