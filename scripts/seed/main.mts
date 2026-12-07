@@ -22,26 +22,14 @@
 import { join } from "node:path";
 import process from "node:process";
 
-import type { SeedCase, SeededCase } from "./case.mts";
-import { ACCESS_CASES } from "./cases-access.mts";
-import { DEPTH_CASES } from "./cases-depth.mts";
-import { DOCUMENT_CASES, POLL_CASES } from "./cases-documents.mts";
-import { LINK_CASES } from "./cases-links.mts";
-import { SOURCE_CASES } from "./cases-sources.mts";
+import type { SeededCase } from "./case.mts";
+import { CASES } from "./cases/index.mts";
 import { openSeedEnvironment } from "./environment.mts";
 import { type Viewer, reportCases } from "./report.mts";
 import { createWriter } from "./writer.mts";
 
 const DEFAULT_DATA_PATH = ".pgdata";
 const DEFAULT_ROOT_ORIGIN = "http://drfed.localhost:8888";
-const CASES: readonly SeedCase[] = [
-  ...DOCUMENT_CASES,
-  ...SOURCE_CASES,
-  ...ACCESS_CASES,
-  ...LINK_CASES,
-  ...DEPTH_CASES,
-  ...POLL_CASES,
-];
 
 // The development server reads its origins from this file; use the same.
 try {
@@ -68,7 +56,10 @@ async function main(): Promise<void> {
       writer: createWriter(seed.write, alice),
     };
     const seeded: SeededCase[] = [];
-    for (const run of CASES) seeded.push(await run(context));
+    for (const [index, { key, title, run }] of CASES.entries()) {
+      const resources = await run(context);
+      seeded.push({ number: index + 1, key, title, resources });
+    }
     const viewers: readonly Viewer[] = [
       { label: "Alice (A)", member: alice.member },
       { label: "Bob (B)", member: bob.member },

@@ -22,8 +22,13 @@ import {
 import { PUBLIC_IRI } from "@drfed/models/resource";
 import type { Uuid } from "@drfed/models/uuid";
 
-import { type CaseContext, type SeedCase, labelled } from "./case.mts";
-import { ACTIVITY, AS, loadHead, withoutContext } from "./writer.mts";
+import {
+  type CaseContext,
+  type CaseRun,
+  type SeedCase,
+  labelled,
+} from "../case.mts";
+import { ACTIVITY, AS, loadHead, withoutContext } from "../writer.mts";
 
 interface SavedNote {
   readonly id: Uuid;
@@ -54,21 +59,17 @@ const declared = (note: SavedNote) => [
   { path: ["object"], revisionId: note.revisionId },
 ];
 
-const snapshotCurrent: SeedCase = async (context) => {
+const snapshotCurrent: CaseRun = async (context) => {
   const note = await saveNote(context, "Embedded as it is");
   const saved = await context.writer.save(
     like(note.embedded),
     ACTIVITY,
     declared(note),
   );
-  return {
-    number: 8,
-    title: "Snapshot of a source that is still current",
-    resources: [labelled("Like", saved), labelled("Note", note)],
-  };
+  return [labelled("Like", saved), labelled("Note", note)];
 };
 
-const snapshotSuperseded: SeedCase = async (context) => {
+const snapshotSuperseded: CaseRun = async (context) => {
   const note = await saveNote(context, "Embedded, then edited");
   const saved = await context.writer.save(
     like(note.embedded),
@@ -76,14 +77,10 @@ const snapshotSuperseded: SeedCase = async (context) => {
     declared(note),
   );
   await context.writer.edit(note.id, { content: "Edited after the Like" });
-  return {
-    number: 9,
-    title: "Snapshot of a source with a newer revision",
-    resources: [labelled("Like", saved), labelled("Note", note)],
-  };
+  return [labelled("Like", saved), labelled("Note", note)];
 };
 
-const snapshotDeleted: SeedCase = async (context) => {
+const snapshotDeleted: CaseRun = async (context) => {
   const note = await saveNote(context, "Embedded, then deleted");
   const saved = await context.writer.save(
     like(note.embedded),
@@ -91,28 +88,20 @@ const snapshotDeleted: SeedCase = async (context) => {
     declared(note),
   );
   await context.writer.remove(note.id);
-  return {
-    number: 10,
-    title: "Snapshot of a source that was deleted",
-    resources: [labelled("Like", saved), labelled("Note", note)],
-  };
+  return [labelled("Like", saved), labelled("Note", note)];
 };
 
-const derivedCurrent: SeedCase = async (context) => {
+const derivedCurrent: CaseRun = async (context) => {
   const note = await saveNote(context, "Loaded by an editor");
   const saved = await context.writer.save(
     like({ ...note.embedded, content: "Changed before embedding" }),
     ACTIVITY,
     declared(note),
   );
-  return {
-    number: 11,
-    title: "Derived from a declared source that is still current",
-    resources: [labelled("Like", saved), labelled("Note", note)],
-  };
+  return [labelled("Like", saved), labelled("Note", note)];
 };
 
-const derivedSuperseded: SeedCase = async (context) => {
+const derivedSuperseded: CaseRun = async (context) => {
   const note = await saveNote(context, "Loaded, then edited apart");
   const saved = await context.writer.save(
     like({ ...note.embedded, content: "Changed before embedding" }),
@@ -120,14 +109,10 @@ const derivedSuperseded: SeedCase = async (context) => {
     declared(note),
   );
   await context.writer.edit(note.id, { content: "Edited after the Like" });
-  return {
-    number: 12,
-    title: "Derived from a declared source with a newer revision",
-    resources: [labelled("Like", saved), labelled("Note", note)],
-  };
+  return [labelled("Like", saved), labelled("Note", note)];
 };
 
-const unknownSource: SeedCase = async (context) => {
+const unknownSource: CaseRun = async (context) => {
   const { env, alice, writer } = context;
   const note = await saveNote(context, "Read by a script");
   await writer.edit(note.id, { content: "Edited before the script saved" });
@@ -149,19 +134,15 @@ const unknownSource: SeedCase = async (context) => {
   );
   if (isLocalWriteError(legacy)) throw new Error(JSON.stringify(legacy));
   if (legacy.activityId == null) throw new Error("Missing the legacy Create.");
-  return {
-    number: 13,
-    title: "Unknown sources: an undeclared stale copy and a legacy Create",
-    resources: [
-      labelled("Like of a stale copy", stale),
-      labelled("Note", note),
-      { label: "Legacy Create", id: legacy.activityId, iri: "" },
-      { label: "Legacy Note", id: legacy.id, iri: "" },
-    ],
-  };
+  return [
+    labelled("Like of a stale copy", stale),
+    labelled("Note", note),
+    { label: "Legacy Create", id: legacy.activityId, iri: "" },
+    { label: "Legacy Note", id: legacy.id, iri: "" },
+  ];
 };
 
-const reserialized: SeedCase = async (context) => {
+const reserialized: CaseRun = async (context) => {
   const note = await saveNote(context, "Serialized differently");
   const reordered = Object.fromEntries(
     Object.entries(note.embedded).toReversed(),
@@ -179,18 +160,14 @@ const reserialized: SeedCase = async (context) => {
     ACTIVITY,
     declared(note),
   );
-  return {
-    number: 14,
-    title: "Reordered keys stay a snapshot; another context is derived",
-    resources: [
-      labelled("Like with reordered keys", kept),
-      labelled("Like with another context", recontextualized),
-      labelled("Note", note),
-    ],
-  };
+  return [
+    labelled("Like with reordered keys", kept),
+    labelled("Like with another context", recontextualized),
+    labelled("Note", note),
+  ];
 };
 
-const deepSources: SeedCase = async (context) => {
+const deepSources: CaseRun = async (context) => {
   const { db, writer } = context;
   const note = await saveNote(context, "Embedded two levels deep");
   const liked = await writer.save(
@@ -207,25 +184,53 @@ const deepSources: SeedCase = async (context) => {
       { path: ["object", "object"], revisionId: note.revisionId },
     ],
   );
-  return {
-    number: 15,
-    title: "Undo(Like(Note)) with a source at both depths",
-    resources: [
-      labelled("Undo", undo),
-      labelled("Like", liked),
-      labelled("Note", note),
-    ],
-  };
+  return [
+    labelled("Undo", undo),
+    labelled("Like", liked),
+    labelled("Note", note),
+  ];
 };
 
-/** Cases 8 to 15: where embedded documents came from. */
+/** Where embedded documents came from. */
 export const SOURCE_CASES: readonly SeedCase[] = [
-  snapshotCurrent,
-  snapshotSuperseded,
-  snapshotDeleted,
-  derivedCurrent,
-  derivedSuperseded,
-  unknownSource,
-  reserialized,
-  deepSources,
+  {
+    key: "snapshot-current",
+    title: "Snapshot of a source that is still current",
+    run: snapshotCurrent,
+  },
+  {
+    key: "snapshot-superseded",
+    title: "Snapshot of a source with a newer revision",
+    run: snapshotSuperseded,
+  },
+  {
+    key: "snapshot-deleted",
+    title: "Snapshot of a source that was deleted",
+    run: snapshotDeleted,
+  },
+  {
+    key: "derived-current",
+    title: "Derived from a declared source that is still current",
+    run: derivedCurrent,
+  },
+  {
+    key: "derived-superseded",
+    title: "Derived from a declared source with a newer revision",
+    run: derivedSuperseded,
+  },
+  {
+    key: "unknown-source",
+    title: "Unknown sources: an undeclared stale copy and a legacy Create",
+    run: unknownSource,
+  },
+  {
+    key: "reserialized",
+    title: "Reordered keys stay a snapshot; another context is derived",
+    run: reserialized,
+  },
+  {
+    key: "deep-sources",
+    title: "Undo(Like(Note)) with a source at both depths",
+    run: deepSources,
+  },
 ];

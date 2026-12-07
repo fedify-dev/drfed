@@ -35,11 +35,12 @@ import { type Uuid, uuidV7 } from "@drfed/models/uuid";
 
 import {
   type CaseContext,
+  type CaseRun,
   type SeedCase,
   type SeededResource,
-} from "./case.mts";
-import type { Workspace } from "./environment.mts";
-import { loadHead } from "./writer.mts";
+} from "../case.mts";
+import type { Workspace } from "../environment.mts";
+import { loadHead } from "../writer.mts";
 
 /** More edits than the timeline loads at once, which is 20 revisions. */
 const LONG_HISTORY_EDITS = 24;
@@ -197,7 +198,7 @@ async function recordDelivery(
   });
 }
 
-const listedObjects: SeedCase = async (context) => {
+const listedObjects: CaseRun = async (context) => {
   const note = await createLegacy(context, "Note", {
     type: "Note",
     contentHtml: "<p>Listed, first version</p>",
@@ -215,16 +216,10 @@ const listedObjects: SeedCase = async (context) => {
   await editContents(context, article.object.id, [
     "An article, second version",
   ]);
-  return {
-    number: 21,
-    title:
-      "Objects on A's actor page with Revision history links: " +
-      "a Note edited twice and an Article edited once",
-    resources: [note.object, article.object],
-  };
+  return [note.object, article.object];
 };
 
-const longHistory: SeedCase = async (context) => {
+const longHistory: CaseRun = async (context) => {
   const note = await createLegacy(context, "Note", {
     type: "Note",
     contentHtml: "<p>Version 1</p>",
@@ -238,16 +233,10 @@ const longHistory: SeedCase = async (context) => {
       (_, index) => `Version ${index + 2}`,
     ),
   );
-  return {
-    number: 22,
-    title:
-      `A Note on A's actor page edited ${LONG_HISTORY_EDITS} times, ` +
-      "more than the timeline loads at once",
-    resources: [note.object],
-  };
+  return [note.object];
 };
 
-const deliveredCreate: SeedCase = async (context) => {
+const deliveredCreate: CaseRun = async (context) => {
   const note = await createLegacy(context, "Note", {
     type: "Note",
     contentHtml: "<p>Delivered to B</p>",
@@ -258,16 +247,10 @@ const deliveredCreate: SeedCase = async (context) => {
     statusCode: ACCEPTED,
   });
   await editContents(context, note.object.id, ["Edited after delivery"]);
-  return {
-    number: 23,
-    title:
-      "A Create sent by A and received by B: Activity and Object history " +
-      "links in both activity logs, the Note edited after delivery",
-    resources: [note.create, note.object],
-  };
+  return [note.create, note.object];
 };
 
-const deletedAfterFailure: SeedCase = async (context) => {
+const deletedAfterFailure: CaseRun = async (context) => {
   const note = await createLegacy(context, "Note", {
     type: "Note",
     contentHtml: "<p>Undelivered, then deleted</p>",
@@ -279,13 +262,7 @@ const deletedAfterFailure: SeedCase = async (context) => {
     error: "The remote inbox answered 500 Internal Server Error.",
   });
   await context.writer.remove(note.object.id);
-  return {
-    number: 24,
-    title:
-      "A Create whose delivery from A failed, then its Note deleted: " +
-      "gone from A's actor page, but linked from A's activity log",
-    resources: [note.create, note.object],
-  };
+  return [note.create, note.object];
 };
 
 /**
@@ -322,7 +299,7 @@ async function recordRemoteDelivery(
   });
 }
 
-const manyDeliveries: SeedCase = async (context) => {
+const manyDeliveries: CaseRun = async (context) => {
   const note = await createLegacy(context, "Note", {
     type: "Note",
     contentHtml: "<p>Sent to many inboxes</p>",
@@ -344,21 +321,45 @@ const manyDeliveries: SeedCase = async (context) => {
       index === MANY_DELIVERIES ? null : note.create.id,
     );
   }
-  return {
-    number: 28,
+  return [note.create, note.object];
+};
+
+/** The pages that link to resource pages. */
+export const LINK_CASES: readonly SeedCase[] = [
+  {
+    key: "listed-objects",
+    title:
+      "Objects on A's actor page with Revision history links: " +
+      "a Note edited twice and an Article edited once",
+    run: listedObjects,
+  },
+  {
+    key: "long-history",
+    title:
+      `A Note on A's actor page edited ${LONG_HISTORY_EDITS} times, ` +
+      "more than the timeline loads at once",
+    run: longHistory,
+  },
+  {
+    key: "delivered-create",
+    title:
+      "A Create sent by A and received by B: Activity and Object history " +
+      "links in both activity logs, the Note edited after delivery",
+    run: deliveredCreate,
+  },
+  {
+    key: "deleted-after-failure",
+    title:
+      "A Create whose delivery from A failed, then its Note deleted: " +
+      "gone from A's actor page, but linked from A's activity log",
+    run: deletedAfterFailure,
+  },
+  {
+    key: "many-deliveries",
     title:
       `A Create sent by A to ${MANY_DELIVERIES} remote inboxes, the newest ` +
       "recorded by IRI only: its page counts all of them and lists the " +
       "latest five, and the Note's page lists none",
-    resources: [note.create, note.object],
-  };
-};
-
-/** Cases 21 to 24 and 28: the pages that link to resource pages. */
-export const LINK_CASES: readonly SeedCase[] = [
-  listedObjects,
-  longHistory,
-  deliveredCreate,
-  deletedAfterFailure,
-  manyDeliveries,
+    run: manyDeliveries,
+  },
 ];

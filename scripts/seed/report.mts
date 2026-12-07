@@ -148,8 +148,8 @@ export async function reportCases(
   cases: readonly SeededCase[],
 ): Promise<string[]> {
   const lines: string[] = [];
-  for (const { number, title, resources } of cases) {
-    lines.push("", `## ${number}. ${title}`);
+  for (const { number, key, title, resources } of cases) {
+    lines.push("", `## ${number}. ${title} (${key})`);
     for (const { label, id, iri } of resources) {
       lines.push("", `${label}: ${globalId("Resource", id)}`);
       if (iri !== "") lines.push(`  ${iri}`);

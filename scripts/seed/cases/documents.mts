@@ -18,13 +18,13 @@ import { ensureResource } from "@drfed/models/resource";
 import { appendResourceRevision } from "@drfed/models/resource-revision";
 import { uuidV7 } from "@drfed/models/uuid";
 
-import { type SeedCase, labelled } from "./case.mts";
-import { ACTIVITY, AS } from "./writer.mts";
+import { type CaseRun, type SeedCase, labelled } from "../case.mts";
+import { ACTIVITY, AS } from "../writer.mts";
 
 const UNREGISTERED_IRI = "https://remote.example/unregistered";
 const UNKNOWN_IRI = "https://remote.example/unknown";
 
-const nestedUndo: SeedCase = async ({ alice, writer }) => {
+const nestedUndo: CaseRun = async ({ alice, writer }) => {
   const note = await writer.save({ type: "Note", content: "A liked note" });
   const undo = await writer.save(
     {
@@ -33,14 +33,10 @@ const nestedUndo: SeedCase = async ({ alice, writer }) => {
     },
     ACTIVITY,
   );
-  return {
-    number: 1,
-    title: "Undo(Like(Note)) nesting",
-    resources: [labelled("Undo", undo), labelled("Note", note)],
-  };
+  return [labelled("Undo", undo), labelled("Note", note)];
 };
 
-const addTarget: SeedCase = async ({ alice, writer }) => {
+const addTarget: CaseRun = async ({ alice, writer }) => {
   const note = await writer.save({ type: "Note", content: "A featured note" });
   const add = await writer.save(
     {
@@ -50,14 +46,10 @@ const addTarget: SeedCase = async ({ alice, writer }) => {
     },
     ACTIVITY,
   );
-  return {
-    number: 2,
-    title: "Add with a collection target",
-    resources: [labelled("Add", add)],
-  };
+  return [labelled("Add", add)];
 };
 
-const unresolvedReferences: SeedCase = async ({ db, writer }) => {
+const unresolvedReferences: CaseRun = async ({ db, writer }) => {
   await ensureResource(db, UNKNOWN_IRI);
   const undo = await writer.save(
     {
@@ -69,22 +61,14 @@ const unresolvedReferences: SeedCase = async ({ db, writer }) => {
     },
     ACTIVITY,
   );
-  return {
-    number: 3,
-    title: "References to an unregistered IRI and one of an unknown kind",
-    resources: [labelled("Undo", undo)],
-  };
+  return [labelled("Undo", undo)];
 };
 
-const intransitive: SeedCase = async ({ writer }) => ({
-  number: 4,
-  title: "Arrive without an object",
-  resources: [
-    labelled("Arrive", await writer.save({ type: "Arrive" }, ACTIVITY)),
-  ],
-});
+const intransitive: CaseRun = async ({ writer }) => [
+  labelled("Arrive", await writer.save({ type: "Arrive" }, ACTIVITY)),
+];
 
-const editedAfterCreate: SeedCase = async ({ writer }) => {
+const editedAfterCreate: CaseRun = async ({ writer }) => {
   const [note, create] = await writer.saveAll(
     { type: "Create", object: { type: "Note", content: "First version" } },
     [
@@ -94,14 +78,10 @@ const editedAfterCreate: SeedCase = async ({ writer }) => {
   );
   if (note == null || create == null) throw new Error("Missing a resource.");
   await writer.edit(note.id, { content: "Second version" });
-  return {
-    number: 5,
-    title: "Create(Note), then the Note edited",
-    resources: [labelled("Create", create), labelled("Note", note)],
-  };
+  return [labelled("Create", create), labelled("Note", note)];
 };
 
-const extensionsAndUninterpreted: SeedCase = async ({ db, alice, writer }) => {
+const extensionsAndUninterpreted: CaseRun = async ({ db, alice, writer }) => {
   const extended = await writer.save({
     "@context": [AS, { ex: "https://ext.example/ns#" }],
     type: "Note",
@@ -124,95 +104,26 @@ const extensionsAndUninterpreted: SeedCase = async ({ db, alice, writer }) => {
       tag: [{ type: "Mention", href: alice.actorIri }],
     },
   });
-  return {
-    number: 6,
-    title: "Extension properties, and a document that is not interpreted",
-    resources: [
-      labelled("Note with an extension", extended),
-      labelled("Uninterpreted Note", tagged),
-    ],
-  };
+  return [
+    labelled("Note with an extension", extended),
+    labelled("Uninterpreted Note", tagged),
+  ];
 };
 
-const deleted: SeedCase = async ({ writer }) => {
+const deleted: CaseRun = async ({ writer }) => {
   const note = await writer.save({ type: "Note", content: "Soon deleted" });
   await writer.edit(note.id, { content: "Edited before deletion" });
   await writer.remove(note.id);
-  return {
-    number: 7,
-    title: "A deleted object: a whiteout after two snapshots",
-    resources: [labelled("Note", note)],
-  };
-};
-
-/** Cases 1 to 7: how documents and histories are read. */
-export const DOCUMENT_CASES: readonly SeedCase[] = [
-  nestedUndo,
-  addTarget,
-  unresolvedReferences,
-  intransitive,
-  editedAfterCreate,
-  extensionsAndUninterpreted,
-  deleted,
-];
-
-const editedSingleChoicePoll: SeedCase = async ({ writer }) => {
-  const [poll, create] = await writer.saveAll(
-    {
-      type: "Create",
-      object: {
-        type: "Question",
-        name: "Which day should we meet?",
-        oneOf: [
-          { type: "Note", name: "Monday" },
-          { type: "Note", name: "Tuesday" },
-        ],
-        closed: false,
-      },
-    },
-    [
-      { path: ["object"], kind: "object", representation: "embedded" },
-      ...ACTIVITY,
-    ],
-  );
-  if (poll == null || create == null) throw new Error("Missing a resource.");
-  await writer.edit(poll.id, {
-    oneOf: [
-      { type: "Note", name: "Monday" },
-      { type: "Note", name: "Wednesday" },
-    ],
-    closed: "2026-11-20T12:00:00Z",
-  });
-  return {
-    number: 26,
-    title: "An edited single-choice poll and its original Create snapshot",
-    resources: [labelled("Question", poll), labelled("Create", create)],
-  };
-};
-
-const multipleChoicePoll: SeedCase = async ({ writer }) => {
-  const poll = await writer.save({
-    type: "Question",
-    name: "Which days are you available?",
-    anyOf: [
-      { type: "Note", name: "Thursday" },
-      { type: "Note", name: "Friday" },
-    ],
-  });
-  return {
-    number: 27,
-    title: "A standalone multiple-choice poll",
-    resources: [labelled("Question", poll)],
-  };
+  return [labelled("Note", note)];
 };
 
 // The ActivityStreams context makes `orderedItems` the list form of
 // `as:items`, which keeps its members inside `@list` when the document is
 // expanded, and a list may hold a list.  The common write saves no
-// collections and refuses lists elsewhere,
-// so the revision is appended directly, as in case 6, with the attribution
-// that places it in workspace A.
-const listedItems: SeedCase = async ({ db, alice }) => {
+// collections and refuses lists elsewhere, so the revision is appended
+// directly, as for an uninterpreted document, with the attribution that
+// places it in workspace A.
+const listedItems: CaseRun = async ({ db, alice }) => {
   const reading = await ensureResource(
     db,
     `${alice.actorIri}/seed/${uuidV7()}`,
@@ -243,17 +154,39 @@ const listedItems: SeedCase = async ({ db, alice }) => {
       },
     ],
   });
-  return {
-    number: 29,
+  return [labelled("Note", reading)];
+};
+
+/** How documents and histories are read. */
+export const DOCUMENT_CASES: readonly SeedCase[] = [
+  { key: "nested-undo", title: "Undo(Like(Note)) nesting", run: nestedUndo },
+  { key: "add-target", title: "Add with a collection target", run: addTarget },
+  {
+    key: "unresolved-references",
+    title: "References to an unregistered IRI and one of an unknown kind",
+    run: unresolvedReferences,
+  },
+  { key: "intransitive", title: "Arrive without an object", run: intransitive },
+  {
+    key: "edited-after-create",
+    title: "Create(Note), then the Note edited",
+    run: editedAfterCreate,
+  },
+  {
+    key: "extensions-and-uninterpreted",
+    title: "Extension properties, and a document that is not interpreted",
+    run: extensionsAndUninterpreted,
+  },
+  {
+    key: "deleted",
+    title: "A deleted object: a whiteout after two snapshots",
+    run: deleted,
+  },
+  {
+    key: "listed-items",
     title:
       "A Note whose orderedItems list holds a Note and a nested list; " +
       "searching as:items/as:content for “listed needle” finds it",
-    resources: [labelled("Note", reading)],
-  };
-};
-
-export const POLL_CASES: readonly SeedCase[] = [
-  editedSingleChoicePoll,
-  multipleChoicePoll,
-  listedItems,
+    run: listedItems,
+  },
 ];
