@@ -2,9 +2,10 @@ Agent skills
 ============
 
 pnpm installs and links every skill in this directory. The source commits and
-tarball integrity are recorded in *pnpm-lock.yaml*. There are no checked-in
-skill copies. *.claude/skills* points to this directory; pnpm also links the
-same dependency skills into *.crush/skills/*.
+tarball integrity are recorded in *pnpm-lock.yaml*. The only checked-in skill
+is *drfed-seed-data*, DrFed's own, which *.crush/skills/drfed-seed-data* links
+to. *.claude/skills* points to this directory; pnpm also links the same
+dependency skills into *.crush/skills/*.
 
 | Git development dependency  | Skills                                      | Source                             |
 | --------------------------- | ------------------------------------------- | ---------------------------------- |

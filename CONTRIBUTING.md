@@ -670,6 +670,10 @@ Review generated SQL before committing it.  Drizzle migration files under
 installed users. See [database lifecycle internals] for migration integrity,
 preparation and persistent-store ownership.
 
+When a change stores or shows a state the development seed cannot show yet,
+add a seed case for it under *scripts/seed/cases/*, as the *drfed-seed-data*
+skill in *.agents/skills/drfed-seed-data/SKILL.md* describes.
+
 [database lifecycle internals]: https://drfed.org/internals/database-lifecycle
 
 
