@@ -14,9 +14,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-// Seeds resource revisions for UI work into the development PGlite store.
-// Run it through `mise run seed` while `mise run dev` is stopped:
-// only one process can open the store.
+// Seeds development accounts, instances, and resource revisions for UI work
+// into a development PGlite store.  Run it through `mise run seed` while
+// `mise run dev` is stopped: only one process can open the store.  It is a
+// development tool, not for stores that a deployment uses.
 //
 // oxlint-disable no-console no-await-in-loop
 import { join } from "node:path";

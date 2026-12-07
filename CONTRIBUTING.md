@@ -181,6 +181,9 @@ it again, or seed another one with `--data-path`.  `mise run seed:reset` keeps
 the store's lock file, refuses while `mise run dev` has the store open, and
 leaves a directory that is not a PGlite store as it is.
 
+Both are development commands.  They are for the PGlite store that
+`mise run dev` uses, never for the database of a deployment.
+
 
 Runtime and packaging expectations
 ----------------------------------

@@ -15,7 +15,10 @@ DrFed development seed
 `mise run seed` fills a development PGlite store with accounts, two
 workspaces, and a list of cases, each of which creates one state to look at
 in the UI.  `mise run seed:reset` empties the store so that it can be seeded
-again.  `mise run dev` never seeds.
+again.  `mise run dev` never seeds, and always opens *.pgdata*.
+
+Both commands are for development only.  Never run them against the
+database of a deployment or a store that holds data to keep.
 
 
 When to add a case
@@ -64,9 +67,11 @@ Adding a case
     `deleted-after-failure`; the report shows it after the title.
 4.  Return each resource to look at with `labelled()`, named as the UI shows
     it, such as `Create of the Note`.
-5.  Run `mise run seed -d <new directory>` and read the case in the report
-    for all four viewers, then open the resources in the UI when the change
-    is visible there.
+5.  Stop `mise run dev`, run `mise run seed:reset` and then `mise run seed`
+    to seed *.pgdata*, and read the case in the report for all four viewers.
+    When the change is visible in the UI, start `mise run dev` and open the
+    resources there; it reads only *.pgdata*, so a store seeded with
+    `--data-path` is for the report alone.
 6.  Run `node --test scripts/seed/*.test.mts` after building, or
     `mise run test`.
 

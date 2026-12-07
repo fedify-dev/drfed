@@ -386,7 +386,7 @@ sacho check
 """
 
 [tasks.seed]
-description = "Seed development data into a PGlite database"
+description = "Seed development data into a development PGlite database; not for deployments"
 depends = ["build:backend"]
 usage = '''
 flag "-d --data-path <path>" default=".pgdata" help="PGlite data directory; it must not be seeded yet"
@@ -394,7 +394,7 @@ flag "-d --data-path <path>" default=".pgdata" help="PGlite data directory; it m
 run = "node scripts/seed/main.mts"
 
 [tasks."seed:reset"]
-description = "Empty a development PGlite database so that it can be seeded again"
+description = "Empty a development PGlite database so that it can be seeded again; not for deployments"
 depends = ["build:backend"]
 usage = '''
 flag "-d --data-path <path>" default=".pgdata" help="PGlite data directory; stop mise run dev first"

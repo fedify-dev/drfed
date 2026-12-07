@@ -38,7 +38,7 @@ Create your account before starting the server:
 
 ~~~~ sh
 mise exec -- node packages/drfed/bin/drfed-account.mjs create \
-  --data-path .pgdata --email alice@example.com --name "Alice"
+  --data-path .pgdata --email you@example.com --name "Your Name"
 ~~~~
 
 Replace the email address and display name with your own. The command prepares
@@ -104,3 +104,10 @@ For development with automatic rebuilds, run `mise run dev` after building.
 It starts the backend and a separate Vite frontend, and leaves the data as it
 is. Run `mise run seed` before it to add development accounts and data. The
 frontend defaults to `http://localhost:3000`; follow the URL printed by Vite.
+
+`mise run seed` and `mise run seed:reset` are development commands, not for a
+store that holds data to keep. The seed adds `alice@example.com`,
+`bob@example.com`, and `admin@example.com` to *.pgdata*, and fails if the store
+already has one of them or was seeded before. `mise run seed:reset` empties
+*.pgdata* so that it can be seeded again, removing every account in it,
+including the one created above.
