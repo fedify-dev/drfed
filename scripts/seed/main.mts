@@ -15,7 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 // Seeds resource revisions for UI work into the development PGlite store.
-// Run it through `mise run seed:revisions` while `mise run dev` is stopped:
+// Run it through `mise run seed` while `mise run dev` is stopped:
 // only one process can open the store.
 //
 // oxlint-disable no-console no-await-in-loop
