@@ -61,6 +61,18 @@ async function payloadOf(db: Database, createId: Uuid): Promise<JsonObject> {
 }
 
 /**
+ * Reads the first revision of a resource, which must be a snapshot.
+ * @returns The revision's ID.
+ */
+async function firstSnapshotOf(db: Database, resourceId: Uuid): Promise<Uuid> {
+  const revision = await db.query.resourceRevisions.findFirst({
+    where: { resourceId, sequence: 1, kind: "snapshot" },
+  });
+  if (revision == null) throw new Error(`No first snapshot of ${resourceId}.`);
+  return revision.id as Uuid;
+}
+
+/**
  * Records that workspace A sent a `Create` to the actor of another
  * workspace, and, when it was sent, that the other workspace received it.
  */
@@ -97,9 +109,10 @@ export async function recordDelivery(
     recipientIris: [recipient.actorIri],
   });
   if (outcome.status !== "sent") return;
+  const deliveryId = uuidV7();
   await db.insert(schema.activityDeliveries).values({
     ...common,
-    id: uuidV7(),
+    id: deliveryId,
     instanceId: recipient.instanceId,
     actorId: recipient.actorId,
     direction: "inbound",
@@ -113,6 +126,21 @@ export async function recordDelivery(
     body: Buffer.from(JSON.stringify(payload)),
     statusCode: ACCEPTED,
   });
+  // As inbound persistence does for a delivery that carried its snapshots,
+  // link it to the first revisions of the activity and its object: the
+  // object may be edited after it was delivered.
+  await db.insert(schema.revisionReceipts).values([
+    {
+      deliveryId,
+      revisionId: await firstSnapshotOf(db, create.id),
+      role: "activity",
+    },
+    {
+      deliveryId,
+      revisionId: await firstSnapshotOf(db, object.id),
+      role: "object",
+    },
+  ]);
 }
 
 /**

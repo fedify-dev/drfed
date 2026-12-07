@@ -79,6 +79,38 @@ describe("seed", () => {
     }
   });
 
+  it("links every carried snapshot to its delivery", async () => {
+    const client = new PGlite(dataPath);
+    try {
+      // Each inbound delivery that carried the snapshots of its activity and
+      // object needs a receipt for each, as inbound persistence stores them.
+      const { rows } = await client.query<{
+        id: string;
+        carriedObject: boolean;
+        activity: number;
+        object: number;
+      }>(
+        `SELECT d.id, d.carried_object_snapshot AS "carriedObject",
+                count(*) FILTER (WHERE r.role = 'activity')::int AS activity,
+                count(*) FILTER (WHERE r.role = 'object')::int AS object
+           FROM activity_deliveries d
+           LEFT JOIN revision_receipts r ON r.delivery_id = d.id
+          WHERE d.direction = 'inbound' AND d.carried_snapshot
+          GROUP BY d.id, d.carried_object_snapshot`,
+      );
+      assert.ok(rows.length > 0);
+      for (const row of rows) {
+        assert.deepEqual(
+          [row.activity, row.object],
+          [1, row.carriedObject ? 1 : 0],
+          row.id,
+        );
+      }
+    } finally {
+      await client.close();
+    }
+  });
+
   it("refuses a store that was seeded before", async () => {
     await assert.rejects(seed(dataPath), (error: { stderr?: string }) => {
       assert.match(error.stderr ?? "", /already seeded/u);
