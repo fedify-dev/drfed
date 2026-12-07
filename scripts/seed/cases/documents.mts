@@ -19,7 +19,7 @@ import { appendResourceRevision } from "@drfed/models/resource-revision";
 import { uuidV7 } from "@drfed/models/uuid";
 
 import { type CaseRun, type SeedCase, labelled } from "../case.mts";
-import { ACTIVITY, AS } from "../writer.mts";
+import { ACTIVITY, AS } from "../writers/local.mts";
 
 const UNREGISTERED_IRI = "https://remote.example/unregistered";
 const UNKNOWN_IRI = "https://remote.example/unknown";

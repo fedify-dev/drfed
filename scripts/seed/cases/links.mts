@@ -14,97 +14,28 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-// The pages that link to a resource page read legacy typed rows: the actor
-// page lists objects, and the activity log links a delivery to its stored
-// `Create`.  The common write stores revisions only, so these cases create
-// objects as the `createObject` mutation does, and record the deliveries of
-// their `Create`s directly, as no path delivers between seeded instances.
+// The pages that link to a resource page read legacy typed rows, so these
+// cases create objects with them and record the deliveries of their
+// `Create`s; see writers/legacy.mts and writers/deliveries.mts.
 //
 // Keep dependent database writes sequential.
 // oxlint-disable no-await-in-loop
 
-import {
-  type JsonObject,
-  type LegacyObjectInput,
-  createLegacyObject,
-  isLocalWriteError,
-} from "@drfed/federation/local-write";
-import { type Database, schema } from "@drfed/models";
-import { PUBLIC_IRI } from "@drfed/models/resource";
-import { type Uuid, uuidV7 } from "@drfed/models/uuid";
+import type { Uuid } from "@drfed/models/uuid";
 
+import type { CaseContext, CaseRun, SeedCase } from "../case.mts";
 import {
-  type CaseContext,
-  type CaseRun,
-  type SeedCase,
-  type SeededResource,
-} from "../case.mts";
-import type { Workspace } from "../environment.mts";
-import { loadHead } from "../writer.mts";
+  ACCEPTED,
+  SERVER_ERROR,
+  recordDelivery,
+  recordRemoteDelivery,
+} from "../writers/deliveries.mts";
+import { createLegacy } from "../writers/legacy.mts";
 
 /** More edits than the timeline loads at once, which is 20 revisions. */
 const LONG_HISTORY_EDITS = 24;
 /** More deliveries than an activity's page lists, which is five. */
 const MANY_DELIVERIES = 7;
-const ACCEPTED = 202;
-const SERVER_ERROR = 500;
-
-/** A legacy object with its `Create`. */
-interface LegacyNote {
-  readonly object: SeededResource;
-  readonly create: SeededResource;
-}
-
-/** How an outbound delivery ended. */
-interface Outcome {
-  readonly status: "sent" | "failed";
-  readonly statusCode: number;
-  readonly error?: string;
-}
-
-/**
- * Reads the IRI of a resource.
- * @returns The labelled resource.
- */
-async function resourceOf(
-  db: Database,
-  label: string,
-  id: Uuid,
-): Promise<SeededResource> {
-  const resource = await db.query.resources.findFirst({ where: { id } });
-  if (resource == null) throw new Error(`No resource ${id}.`);
-  return { label, id, iri: resource.iri };
-}
-
-/**
- * Creates a public object of workspace A as the `createObject` mutation
- * does, so that it is listed on the actor page.
- * @returns The object and its `Create`.
- */
-async function createLegacy(
-  { db, env, alice }: CaseContext,
-  label: string,
-  input: Pick<LegacyObjectInput, "type" | "contentHtml" | "name">,
-): Promise<LegacyNote> {
-  const created = await createLegacyObject(
-    env,
-    { accountId: alice.member.accountId },
-    {
-      actorId: alice.actorId,
-      summary: null,
-      language: null,
-      sensitive: false,
-      addressing: { to: [PUBLIC_IRI] },
-      ...input,
-    },
-  );
-  if (isLocalWriteError(created)) throw new Error(JSON.stringify(created));
-  if (created.activityId == null) throw new Error("Missing the Create.");
-  return {
-    object: await resourceOf(db, label, created.id),
-    create: await resourceOf(db, `Create of the ${label}`, created.activityId),
-  };
-}
 
 /**
  * Edits a legacy object's content once for each of the given versions.
@@ -117,85 +48,6 @@ async function editContents(
   for (const content of contents) {
     await writer.edit(objectId, { content: `<p>${content}</p>` });
   }
-}
-
-/**
- * Reads the inbox of a workspace's actor.
- * @returns The inbox URL.
- */
-async function inboxOf(db: Database, { actorId }: Workspace): Promise<string> {
-  const actor = await db.query.actors.findFirst({ where: { id: actorId } });
-  if (actor == null) throw new Error(`No actor ${actorId}.`);
-  return actor.inboxUrl;
-}
-
-/**
- * The `Create` as DrFed delivers it: its saved document without blind
- * recipients.
- * @returns The payload.
- */
-async function payloadOf(db: Database, createId: Uuid): Promise<JsonObject> {
-  const {
-    bto: _bto,
-    bcc: _bcc,
-    ...payload
-  } = (await loadHead(db, createId)).document;
-  return payload;
-}
-
-/**
- * Records that workspace A sent a `Create` to the actor of another
- * workspace, and, when it was sent, that the other workspace received it.
- */
-async function recordDelivery(
-  { db, alice }: CaseContext,
-  { object, create }: LegacyNote,
-  recipient: Workspace,
-  outcome: Outcome,
-): Promise<void> {
-  const payload = await payloadOf(db, create.id);
-  const inboxUrl = await inboxOf(db, recipient);
-  const completed = Temporal.Now.instant();
-  const common = {
-    type: "Create",
-    types: ["Create"],
-    activityIri: create.iri,
-    activityId: create.id,
-    objectType: "Note",
-    objectIri: object.iri,
-    inboxUrl,
-    requestUrl: inboxUrl,
-    payload,
-    completed,
-  } satisfies Partial<typeof schema.activityDeliveries.$inferInsert>;
-  await db.insert(schema.activityDeliveries).values({
-    ...common,
-    id: uuidV7(),
-    instanceId: alice.instanceId,
-    actorId: alice.actorId,
-    direction: "outbound",
-    status: outcome.status,
-    statusCode: outcome.statusCode,
-    error: outcome.error ?? null,
-    recipientIris: [recipient.actorIri],
-  });
-  if (outcome.status !== "sent") return;
-  await db.insert(schema.activityDeliveries).values({
-    ...common,
-    id: uuidV7(),
-    instanceId: recipient.instanceId,
-    actorId: recipient.actorId,
-    direction: "inbound",
-    status: "received",
-    verificationMechanism: "http_signature",
-    verificationResult: "verified",
-    carriedSnapshot: true,
-    carriedObjectSnapshot: true,
-    remoteActorIri: alice.actorIri,
-    remoteHost: alice.host,
-    body: Buffer.from(JSON.stringify(payload)),
-    statusCode: ACCEPTED,
-  });
 }
 
 const listedObjects: CaseRun = async (context) => {
@@ -264,40 +116,6 @@ const deletedAfterFailure: CaseRun = async (context) => {
   await context.writer.remove(note.object.id);
   return [note.create, note.object];
 };
-
-/**
- * Records that workspace A sent a `Create` to a remote inbox outside the
- * seeded instances.  Without `activityId`, the delivery names the activity
- * only by its IRI, as when the activity could not be looked up as it was
- * sent.
- */
-async function recordRemoteDelivery(
-  { db, alice }: CaseContext,
-  { object, create }: LegacyNote,
-  inboxUrl: string,
-  outcome: Outcome,
-  activityId: Uuid | null,
-): Promise<void> {
-  await db.insert(schema.activityDeliveries).values({
-    id: uuidV7(),
-    instanceId: alice.instanceId,
-    actorId: alice.actorId,
-    direction: "outbound",
-    status: outcome.status,
-    statusCode: outcome.statusCode,
-    error: outcome.error ?? null,
-    type: "Create",
-    types: ["Create"],
-    activityIri: create.iri,
-    activityId,
-    objectType: "Note",
-    objectIri: object.iri,
-    inboxUrl,
-    requestUrl: inboxUrl,
-    payload: await payloadOf(db, create.id),
-    completed: Temporal.Now.instant(),
-  });
-}
 
 const manyDeliveries: CaseRun = async (context) => {
   const note = await createLegacy(context, "Note", {

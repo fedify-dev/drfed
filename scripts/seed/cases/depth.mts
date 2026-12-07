@@ -29,7 +29,7 @@ import {
   type SeedCase,
   labelled,
 } from "../case.mts";
-import { ACTIVITY, loadHead, withoutContext } from "../writer.mts";
+import { ACTIVITY, loadHead, withoutContext } from "../writers/local.mts";
 
 /** A saved level of the chain, ready to be embedded in the next. */
 interface Level {

@@ -26,8 +26,8 @@ import {
 } from "@drfed/models/resource-revision";
 import { type Uuid, uuidV7 } from "@drfed/models/uuid";
 
-import type { Workspace } from "./environment.mts";
-import { AS } from "./writer.mts";
+import type { Workspace } from "../environment.mts";
+import { AS } from "./local.mts";
 
 /** A remote `Note` as an inbound delivery would carry it. */
 export interface ReceivedNote {

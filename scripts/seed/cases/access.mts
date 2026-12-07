@@ -24,8 +24,8 @@ import {
   carolNote,
   labelled,
 } from "../case.mts";
-import { receiveNote } from "../received.mts";
-import { ACTIVITY, loadHead, withoutContext } from "../writer.mts";
+import { ACTIVITY, loadHead, withoutContext } from "../writers/local.mts";
+import { receiveNote } from "../writers/received.mts";
 
 const privateEmbedding: CaseRun = async ({ db, alice, writer }) => {
   const iri = carolNote("followers-only");

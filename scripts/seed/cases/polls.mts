@@ -15,7 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import { type CaseRun, type SeedCase, labelled } from "../case.mts";
-import { ACTIVITY } from "../writer.mts";
+import { ACTIVITY } from "../writers/local.mts";
 
 const editedSingleChoicePoll: CaseRun = async ({ writer }) => {
   const [poll, create] = await writer.saveAll(

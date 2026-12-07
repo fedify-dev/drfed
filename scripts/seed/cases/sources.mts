@@ -28,7 +28,7 @@ import {
   type SeedCase,
   labelled,
 } from "../case.mts";
-import { ACTIVITY, AS, loadHead, withoutContext } from "../writer.mts";
+import { ACTIVITY, AS, loadHead, withoutContext } from "../writers/local.mts";
 
 interface SavedNote {
   readonly id: Uuid;

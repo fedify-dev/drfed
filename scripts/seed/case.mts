@@ -19,7 +19,7 @@ import type { Database } from "@drfed/models";
 import type { Uuid } from "@drfed/models/uuid";
 
 import type { Workspace } from "./environment.mts";
-import type { Writer } from "./writer.mts";
+import type { Writer } from "./writers/local.mts";
 
 export const CAROL_IRI = "https://mastodon.example/users/carol";
 export const CAROL_FOLLOWERS_IRI = `${CAROL_IRI}/followers`;

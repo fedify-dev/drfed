@@ -26,7 +26,7 @@ import type { SeededCase } from "./case.mts";
 import { CASES } from "./cases/index.mts";
 import { openSeedEnvironment } from "./environment.mts";
 import { type Viewer, reportCases } from "./report.mts";
-import { createWriter } from "./writer.mts";
+import { createWriter } from "./writers/local.mts";
 
 const DEFAULT_DATA_PATH = ".pgdata";
 const DEFAULT_ROOT_ORIGIN = "http://drfed.localhost:8888";

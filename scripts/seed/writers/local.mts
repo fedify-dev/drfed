@@ -30,7 +30,7 @@ import type { Database } from "@drfed/models";
 import { loadCurrentResourceRevision } from "@drfed/models/resource-revision";
 import type { Uuid } from "@drfed/models/uuid";
 
-import type { Workspace } from "./environment.mts";
+import type { Workspace } from "../environment.mts";
 
 export const AS = "https://www.w3.org/ns/activitystreams";
 export const ACTIVITY: CreateRequest["resources"] = [
