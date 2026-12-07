@@ -101,6 +101,6 @@ Work on the code
 ----------------
 
 For development with automatic rebuilds, run `mise run dev` after building.
-It starts the backend and a separate Vite frontend, and seeds development
-accounts by default. Use `mise run dev --no-seed` to skip that seed. The
+It starts the backend and a separate Vite frontend, and leaves the data as it
+is. Run `mise run seed` before it to add development accounts and data. The
 frontend defaults to `http://localhost:3000`; follow the URL printed by Vite.

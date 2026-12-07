@@ -170,15 +170,16 @@ runs the Relay compiler and the SolidStart frontend build.
 
 `mise run dev` removes existing package *dist* directories, starts recursive
 `tsdown --watch` builds, then runs `drfed-server` with a PGlite data directory
-at *.pgdata*.
+at *.pgdata*.  It does not seed the store; on a new clone, run `mise run seed`
+first to have accounts to log in with.
 
-`mise run seed` adds resource revisions for UI work to that store,
-then prints the accounts and what each viewer reads of every resource.  Stop
-`mise run dev` first, since only one process can open the store.  A store is
-seeded once: empty it with `mise run seed:reset` to seed it again, or seed
-another one with `--data-path`.  `mise run seed:reset` keeps the store's lock
-file, refuses while `mise run dev` has the store open, and leaves a directory
-that is not a PGlite store as it is.
+`mise run seed` adds development accounts, instances, and resource revisions
+for UI work to that store, then prints the accounts and what each viewer reads
+of every resource.  Stop `mise run dev` first, since only one process can open
+the store.  A store is seeded once: empty it with `mise run seed:reset` to seed
+it again, or seed another one with `--data-path`.  `mise run seed:reset` keeps
+the store's lock file, refuses while `mise run dev` has the store open, and
+leaves a directory that is not a PGlite store as it is.
 
 `mise run expand:revisions` records the JSON-LD expansions of revisions that
 have none in that store, such as one created before expansions were stored.
