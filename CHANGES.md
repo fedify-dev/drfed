@@ -125,7 +125,7 @@ To be released.
     an hour or when the server restarts. Both return a `LocalWriteFailure`
     whose `code` tells apart malformed input, invalid documents, unavailable
     sources, stale previews, and why the viewer may not write as the actor.
-    [[#194]]
+    [[#194], [#206] by ChanHaeng Lee\]
  -  Fixed `Resource.detail` to return `null` without a field error when the
     resource has no corresponding detail record.
     [[#150], [#164] by Hong Minhee\]
@@ -133,6 +133,7 @@ To be released.
 [#154]: https://github.com/fedify-dev/drfed/issues/154
 [#182]: https://github.com/fedify-dev/drfed/pull/182
 [#194]: https://github.com/fedify-dev/drfed/issues/194
+[#206]: https://github.com/fedify-dev/drfed/pull/206
 
 ### JavaScript/TypeScript APIs
 
@@ -169,10 +170,10 @@ To be released.
     an actor names its cause: `actor_not_found`, `actor_not_local`,
     `actor_deleted`, `not_instance_member`, `membership_pending`, or
     `instance_expired`.
-    [[#194]]
+    [[#194], [#206] by ChanHaeng Lee\]
  -  Added `generatePreviewKey()` to `@drfed/federation/local-write` to make
     the preview key of `LocalWriteEnvironment`.
-    [[#194]]
+    [[#194], [#206] by ChanHaeng Lee\]
  -  Added `@drfed/models/expansion`, whose `expandDocument()` expands a
     document with the JSON-LD processor Fedify uses, reading only preloaded
     and given contexts, and reports the terms it dropped or kept as blank node
@@ -292,7 +293,7 @@ To be released.
     between the check and the save.  A commit that PostgreSQL aborts to break
     a deadlock fails with `concurrent_write`, a new `LocalWriteErrorType`,
     instead of throwing.
-    [[#204]]
+    [[#204], [#206] by ChanHaeng Lee\]
 
 [#151]: https://github.com/fedify-dev/drfed/issues/151
 [#152]: https://github.com/fedify-dev/drfed/issues/152

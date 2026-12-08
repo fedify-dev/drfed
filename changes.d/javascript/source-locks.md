@@ -1,6 +1,7 @@
 ---
 links:
   '#204': https://github.com/fedify-dev/drfed/issues/204
+  '#206': https://github.com/fedify-dev/drfed/pull/206
 ---
  -  `commitLocalWrite()` in `@drfed/federation/local-write` checks declared
     sources inside its transaction, after locking the acting actor, and
@@ -15,4 +16,4 @@ links:
     between the check and the save.  A commit that PostgreSQL aborts to break
     a deadlock fails with `concurrent_write`, a new `LocalWriteErrorType`,
     instead of throwing.
-    [[#204]]
+    [[#204], [#206] by ChanHaeng Lee]

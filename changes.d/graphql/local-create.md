@@ -1,6 +1,7 @@
 ---
 links:
   '#194': https://github.com/fedify-dev/drfed/issues/194
+  '#206': https://github.com/fedify-dev/drfed/pull/206
 ---
  -  Added `previewLocalCreate` and `commitLocalCreate` to save new local
     resources without sending them: an object alone, an activity, or an
@@ -14,4 +15,4 @@ links:
     an hour or when the server restarts. Both return a `LocalWriteFailure`
     whose `code` tells apart malformed input, invalid documents, unavailable
     sources, stale previews, and why the viewer may not write as the actor.
-    [[#194]]
+    [[#194], [#206] by ChanHaeng Lee]
