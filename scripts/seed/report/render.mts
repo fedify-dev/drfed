@@ -14,32 +14,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-// Keep the viewers' requests in a fixed order.
-// oxlint-disable no-await-in-loop
-
-import type { SeededCase } from "./case.mts";
-import { type GraphqlRequest, type Member, globalId } from "./environment.mts";
-
-const NODE = "type iri source { relation status revision { sequence } }";
-const RELATION =
-  "path representation resource { currentRevision { sequence } }";
-const QUERY = `query($id: ID!) { node(id: $id) { ... on Resource {
-  iri kind
-  currentRevision { sequence kind capture interpreted root {
-    ${NODE} relations { ${RELATION} node {
-      ${NODE} relations { ${RELATION} node {
-        ${NODE}
-      } }
-    } }
-  } }
-  revisions(first: 50) { edges { node { sequence kind capture } } }
-} } }`;
-
-/** Who reads the seeded data, by a label for the report. */
-export interface Viewer {
-  readonly label: string;
-  readonly member: Member | null;
-}
+import type { CaseReport } from "./collect.mts";
 
 interface NodeView {
   readonly type: string | null;
@@ -139,32 +114,25 @@ function describe(node: Record<string, any> | null | undefined): string[] {
 }
 
 /**
- * Reads every seeded resource as every viewer through GraphQL.
+ * Writes a report as text.
  * @returns The report as text lines.
  */
-export async function reportCases(
-  graphql: GraphqlRequest,
-  viewers: readonly Viewer[],
-  cases: readonly SeededCase[],
-): Promise<string[]> {
+export function renderReport(reports: readonly CaseReport[]): string[] {
   const lines: string[] = [];
-  for (const { number, title, resources } of cases) {
-    lines.push("", `## ${number}. ${title}`);
-    for (const { label, id, iri } of resources) {
-      lines.push("", `${label}: ${globalId("Resource", id)}`);
+  for (const { number, key, title, resources } of reports) {
+    lines.push("", `## ${number}. ${title} (${key})`);
+    for (const { label, globalId, iri, views } of resources) {
+      lines.push("", `${label}: ${globalId}`);
       if (iri !== "") lines.push(`  ${iri}`);
-      for (const viewer of viewers) {
-        const body = await graphql(viewer.member, QUERY, {
-          id: globalId("Resource", id),
-        });
+      for (const { viewer, node, errors } of views) {
         const described =
-          body.errors == null
-            ? describe(body.data?.node)
-            : [`errors: ${JSON.stringify(body.errors)}`];
+          errors == null
+            ? describe(node)
+            : [`errors: ${JSON.stringify(errors)}`];
         lines.push(
           ...described.map(
             (line, index) =>
-              `  ${index === 0 ? viewer.label.padEnd(10) : " ".repeat(10)} ${line}`,
+              `  ${index === 0 ? viewer.padEnd(10) : " ".repeat(10)} ${line}`,
           ),
         );
       }

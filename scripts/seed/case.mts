@@ -19,7 +19,7 @@ import type { Database } from "@drfed/models";
 import type { Uuid } from "@drfed/models/uuid";
 
 import type { Workspace } from "./environment.mts";
-import type { Writer } from "./writer.mts";
+import type { Writer } from "./writers/local.mts";
 
 export const CAROL_IRI = "https://mastodon.example/users/carol";
 export const CAROL_FOLLOWERS_IRI = `${CAROL_IRI}/followers`;
@@ -52,11 +52,23 @@ export interface SeededResource {
 
 export interface SeededCase {
   readonly number: number;
+  readonly key: string;
   readonly title: string;
   readonly resources: readonly SeededResource[];
 }
 
-export type SeedCase = (context: CaseContext) => Promise<SeededCase>;
+/** Seeds one state, and returns the resources to open in the UI to see it. */
+export type CaseRun = (
+  context: CaseContext,
+) => Promise<readonly SeededResource[]>;
+
+/** A state the seed creates. */
+export interface SeedCase {
+  /** Identifies the case in the report, tests, and documentation. */
+  readonly key: string;
+  readonly title: string;
+  readonly run: CaseRun;
+}
 
 /**
  * Labels a saved resource for the report.

@@ -23,8 +23,13 @@
 import type { EmbeddedSource, JsonObject } from "@drfed/federation/local-write";
 import type { Uuid } from "@drfed/models/uuid";
 
-import { type CaseContext, type SeedCase, labelled } from "./case.mts";
-import { ACTIVITY, loadHead, withoutContext } from "./writer.mts";
+import {
+  type CaseContext,
+  type CaseRun,
+  type SeedCase,
+  labelled,
+} from "../case.mts";
+import { ACTIVITY, loadHead, withoutContext } from "../writers/local.mts";
 
 /** A saved level of the chain, ready to be embedded in the next. */
 interface Level {
@@ -117,7 +122,7 @@ async function saveLevel(
   };
 }
 
-const deepChain: SeedCase = async (context) => {
+const deepChain: CaseRun = async (context) => {
   const levels: Level[] = [
     await saveLevel(
       context,
@@ -146,14 +151,16 @@ const deepChain: SeedCase = async (context) => {
   await context.writer.edit(bottom.id, {
     content: "Edited after it was embedded",
   });
-  return {
-    number: 25,
+  return levels.toReversed().map((level) => labelled(level.label, level));
+};
+
+/** A document nested past what the resource page expands. */
+export const DEPTH_CASES: readonly SeedCase[] = [
+  {
+    key: "deep-chain",
     title:
       "Undo(Announce(Announce(Like(Create(Note))))), six levels with " +
       "a source declared at every depth, the bottom Note edited afterwards",
-    resources: levels.toReversed().map((level) => labelled(level.label, level)),
-  };
-};
-
-/** Case 25: a document nested past what the resource page expands. */
-export const DEPTH_CASES: readonly SeedCase[] = [deepChain];
+    run: deepChain,
+  },
+];

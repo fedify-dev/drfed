@@ -34,6 +34,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import {
   PgliteStoreError,
+  lockPersistentPglite,
   openPersistentPglite,
 } from "@drfed/models/pglite-store";
 
@@ -314,6 +315,26 @@ await actualClose(); process.send({event:"retained"});process.disconnect();
     });
   },
 );
+
+it("locks a data directory alone, excluding every other owner", async () => {
+  await withDirectory(async (directory) => {
+    const lock = await lockPersistentPglite(directory);
+    assert.equal(lock.dataPath, await realpath(directory));
+    await assert.rejects(openPersistentPglite(directory), failure("locked"));
+    await assert.rejects(lockPersistentPglite(directory), failure("locked"));
+    await lock.release();
+
+    const store = await openPersistentPglite(directory);
+    try {
+      await store.ready;
+      await assert.rejects(lockPersistentPglite(directory), failure("locked"));
+    } finally {
+      await store.close();
+    }
+    const again = await lockPersistentPglite(directory);
+    await again.release();
+  });
+});
 
 it(
   "exposes sanitized initialization failure without losing the close boundary",

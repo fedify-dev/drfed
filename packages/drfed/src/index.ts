@@ -48,7 +48,6 @@ import {
 import { createProgram, selectInvocationMode } from "./program.ts";
 import { ResourceOwner } from "./resources.ts";
 import { createServerRuntime } from "./runtime-options.ts";
-import seedData from "./seed.ts";
 import {
   createControlSurface,
   createFetchHandler,
@@ -129,7 +128,6 @@ async function runServer(configuration: ServerOptions) {
       createServerRuntime(configuration, owner, signal),
     );
     const { credentials, db } = options.drizzle;
-    if (options.seed) await operations.run(() => seedData(db));
     const kv =
       "driver" in credentials
         ? new PgliteKvStore(credentials.client)

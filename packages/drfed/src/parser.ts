@@ -224,10 +224,6 @@ export function createParser(
       30_000,
     ),
     mail: createMailParser(bindings),
-    seed: option("--dev-seed", {
-      description: message`Seed initial development data.`,
-      hidden: true,
-    }),
     loginLink: optional(
       option(...valueOptionNames.devLoginLink, email(), {
         description: message`Log a link that logs in as the account with this email address once the server is listening.`,
@@ -436,7 +432,6 @@ export function resolveOptions(options: RawOptions, cwd = process.cwd()) {
     emailFrom: server.emailFrom?.value,
     mail: mail.mail,
     mailDiagnostic: mail.diagnostic,
-    seed: server.seed,
     loginLink: resolveLoginLink(
       server.loginLink,
       server.loginLinkOrigin ?? publicOrigin,

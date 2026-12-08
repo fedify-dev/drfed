@@ -183,3 +183,33 @@ export async function openPersistentPglite(
     },
   };
 }
+
+/** The lock that owns a persistent PGlite data directory, held alone. */
+export interface PersistentPgliteLock {
+  /** The real absolute data directory, shared by all aliases of this store. */
+  readonly dataPath: string;
+  /** Shared completion; releases the lock and keeps its lock file. */
+  release(): Promise<void>;
+}
+
+/**
+ * Take the lock that owns a persistent PGlite data directory without opening
+ * the database, so that a tool can change the directory's files while no
+ * server or migration owns it.  Like {@link openPersistentPglite}, it fails
+ * with `locked` while another owner holds the directory.  Never remove the
+ * .drfed.lock file while holding the lock.
+ * @returns The held lock; release it when done.
+ */
+export async function lockPersistentPglite(
+  dataPath: string,
+): Promise<PersistentPgliteLock> {
+  const canonical = await canonicalDataPath(dataPath);
+  const handle = await acquireLock(canonical);
+  let releasing: Promise<void> | undefined;
+  return {
+    dataPath: canonical,
+    release() {
+      return (releasing ??= closeLock(handle));
+    },
+  };
+}

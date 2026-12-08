@@ -48,8 +48,9 @@ try {
 // DNS or /etc/hosts setup, which is what makes per-instance subdomains usable
 // in development.
 const defaultRootOrigin = "http://drfed.localhost:8888";
-// The seeded owner account, logged in as when --login-link has no address.
-const defaultLoginLinkEmail = "owner@example.com";
+// The account mise run seed creates for workspace A, logged in as when
+// --login-link has no address.
+const defaultLoginLinkEmail = "alice@example.com";
 // Where the frontend development server runs, which login links point to.
 const frontendOrigin =
   process.env.DRFED_PUBLIC_ORIGIN ?? "http://localhost:3000";
@@ -360,11 +361,6 @@ try {
   const logOutput = process.env.usage_log_output;
   if (logOutput != null && logOutput !== "") {
     serverArgs.push("--log-output", logOutput);
-  }
-
-  const seed = process.env.usage_no_seed !== "true";
-  if (seed) {
-    serverArgs.push("--dev-seed");
   }
 
   // The variable is set, possibly to an empty string, only when the flag is

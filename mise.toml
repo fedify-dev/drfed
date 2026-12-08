@@ -351,7 +351,7 @@ if "usage_debug" in $env {
   $env.LOGTAPE_TEST_LOWEST_LEVEL = "debug"
 }
 let shard = (if "usage_shard" in $env { [$"--test-shard=($env.usage_shard)"] } else { [] })
-node --test ...$shard "packages/*/src/**/*.test.ts" "packages/*/tools/**/*.test.mts"
+node --test ...$shard "packages/*/src/**/*.test.ts" "packages/*/tools/**/*.test.mts" "scripts/seed/**/*.test.mts"
 '''
 
 [tasks."test:postgres"]
@@ -385,38 +385,21 @@ if $env.LAST_EXIT_CODE != 0 { exit $env.LAST_EXIT_CODE }
 sacho check
 """
 
-[tasks."generate:account"]
-description = "Create an account in the development PGlite database"
-depends = ["build:server"]
-usage = '''
-arg "<email>" help="Account email address"
-arg "<name>" help="Account display name"
-'''
-run = '''
-#!/usr/bin/env nu
-$env.email = $env.usage_email
-$env.name = $env.usage_name
-node scripts/create-account.mts
-'''
-
-[tasks."seed:revisions"]
-description = "Seed resource revisions for UI work into a development PGlite database"
+[tasks.seed]
+description = "Seed development data into a development PGlite database; not for deployments"
 depends = ["build:backend"]
 usage = '''
 flag "-d --data-path <path>" default=".pgdata" help="PGlite data directory; it must not be seeded yet"
 '''
-run = "node scripts/seed-revisions/main.mts"
+run = "node scripts/seed/main.mts"
 
-[tasks."expand:revisions"]
-description = "Apply migrations and record the expansions of revisions stored without one in a development PGlite database"
-depends = ["build:server"]
+[tasks."seed:reset"]
+description = "Empty a development PGlite database so that it can be seeded again; not for deployments"
+depends = ["build:backend"]
 usage = '''
 flag "-d --data-path <path>" default=".pgdata" help="PGlite data directory; stop mise run dev first"
 '''
-run = '''
-#!/usr/bin/env nu
-node packages/drfed/bin/drfed-migrate.mjs --data-path $env.usage_data_path --expand-revisions
-'''
+run = "node scripts/seed/reset.mts"
 
 [tasks."generate:migrate"]
 description = "Generate database migration files"
@@ -457,8 +440,7 @@ flag "-L --log-level <level>" {
   help "Set log level"
 }
 flag "--log-output <path>" help="Write logs to a file"
-flag "-S --no-seed" help="Skip database seeding"
-flag "--login-link <email>" help="Log a login link for the account with this email address after startup; an empty value (--login-link=) means owner@example.com"
+flag "--login-link <email>" help="Log a login link for the account with this email address after startup; an empty value (--login-link=) means alice@example.com, which mise run seed creates"
 '''
 run = "node scripts/dev.mts"
 
