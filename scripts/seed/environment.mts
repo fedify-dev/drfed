@@ -18,7 +18,10 @@
 // oxlint-disable no-await-in-loop
 
 import createFederation from "@drfed/federation";
-import type { LocalWriteEnvironment } from "@drfed/federation/local-write";
+import {
+  type LocalWriteEnvironment,
+  generatePreviewKey,
+} from "@drfed/federation/local-write";
 import { createYogaServer } from "@drfed/graphql";
 import {
   type Database,
@@ -235,11 +238,7 @@ export async function openSeedEnvironment(
         db,
         federation,
         rootOrigin,
-        previewKey: await crypto.subtle.generateKey(
-          { name: "HMAC", hash: "SHA-256" },
-          false,
-          ["sign", "verify"],
-        ),
+        previewKey: await generatePreviewKey(),
       },
       alice: await createWorkspace(graphql, alice, SLUG_A),
       bob: await createWorkspace(graphql, bob, SLUG_B),

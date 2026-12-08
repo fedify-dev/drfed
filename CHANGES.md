@@ -156,6 +156,9 @@ To be released.
     `actor_deleted`, `not_instance_member`, `membership_pending`, or
     `instance_expired`.
     [[#194]]
+ -  Added `generatePreviewKey()` to `@drfed/federation/local-write` to make
+    the preview key of `LocalWriteEnvironment`.
+    [[#194]]
  -  Added `@drfed/models/expansion`, whose `expandDocument()` expands a
     document with the JSON-LD processor Fedify uses, reading only preloaded
     and given contexts, and reports the terms it dropped or kept as blank node
