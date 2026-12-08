@@ -19,6 +19,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { resolve as resolvePath } from "node:path";
 import { type TestContext, it } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { createBoundedTransport } from "@drfed/drfed/bounded-mail-runtime";
 import { createConfigurationBindings } from "@drfed/drfed/configuration";
@@ -358,9 +359,7 @@ it(
     const failed = assert.rejects(active, /Lettermint transport is closed/u);
     await service.waitForRequest(3);
     // Lifecycle checks use a separate deadline from the timeout case.
-    await new Promise((resolve) => {
-      setTimeout(resolve, 150);
-    });
+    await delay(150);
     assert.equal(mail.close(), mail.close());
     await mail.close();
     await failed;

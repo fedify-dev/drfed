@@ -350,8 +350,12 @@ for (const backend of revisionBackends) {
     options,
     async () => {
       await withRevisionDatabase(backend, async (fixture) => {
-        const a: Document = { type: "Note", content: "A", bcc: ["urn:blind"] };
-        const { resource, revision: first } = await initial(fixture, a, {
+        const noteA: Document = {
+          type: "Note",
+          content: "A",
+          bcc: ["urn:blind"],
+        };
+        const { resource, revision: first } = await initial(fixture, noteA, {
           addressing: {
             to: ["urn:recipient", "urn:recipient"],
             bcc: ["urn:blind"],
@@ -368,7 +372,7 @@ for (const backend of revisionBackends) {
         });
         const embedded = await initial(
           fixture,
-          { type: "Create", object: a },
+          { type: "Create", object: noteA },
           { resourceKind: "activity" },
         );
         const reference = await initial(
@@ -446,7 +450,7 @@ for (const backend of revisionBackends) {
         );
         assert.deepEqual(
           (await loadResourceRevision(fixture.db, first.id))?.document,
-          a,
+          noteA,
         );
         assert.deepEqual(
           (await loadResourceRevision(fixture.db, second.id))?.document,
@@ -455,7 +459,7 @@ for (const backend of revisionBackends) {
         assert.deepEqual(
           (await loadResourceRevision(fixture.db, embedded.revision.id))
             ?.document,
-          { type: "Create", object: a },
+          { type: "Create", object: noteA },
         );
         assert.deepEqual(
           (await loadResourceRevision(fixture.db, reference.revision.id))

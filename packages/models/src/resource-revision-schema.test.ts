@@ -188,12 +188,10 @@ for (const backend of revisionBackends) {
         await publish(fixture, id, whiteout);
         await fixture.query("SET CONSTRAINTS ALL IMMEDIATE");
         await fixture.query("COMMIT");
-        const rows = (
-          await fixture.query(
-            "SELECT kind FROM resource_revisions WHERE resource_id=$1 ORDER BY sequence",
-            [id],
-          )
-        ).rows;
+        const { rows } = await fixture.query(
+          "SELECT kind FROM resource_revisions WHERE resource_id=$1 ORDER BY sequence",
+          [id],
+        );
         assert.deepEqual(
           rows.map((row) => row.kind),
           ["snapshot", "whiteout"],

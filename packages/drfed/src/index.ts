@@ -328,6 +328,7 @@ export async function main(): Promise<void> {
     return;
   }
   if (options.printConfig) {
+    // oxlint-disable-next-line no-console
     console.log(JSON.stringify(describeServerConfiguration(options), null, 2));
     return;
   }
