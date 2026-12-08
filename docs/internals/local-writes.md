@@ -97,7 +97,12 @@ is wrong with its preview; committing the same preview again may succeed.
 | ----------------------- | --------------------------------------------------------------------------------------------- |
 | `invalid_request`       | Malformed request or resource descriptors, or a missing token or reservation.                 |
 | `invalid_document`      | Validator, authority or server-owned-field diagnostics at submitted paths.                    |
-| `actor_not_found`       | The actor is missing, deleted, not local, on an expired instance, or not the member's.        |
+| `actor_not_found`       | No actor has the ID.                                                                          |
+| `actor_not_local`       | The actor is not an actor of a local instance.                                                |
+| `actor_deleted`         | The actor was deleted.                                                                        |
+| `not_instance_member`   | The account is not a member of the actor's instance.                                          |
+| `membership_pending`    | The account's membership of the actor's instance is not accepted yet.                         |
+| `instance_expired`      | The actor's instance has expired.                                                             |
 | `invalid_instance_host` | The stored instance host cannot be parsed by this server.                                     |
 | `stale_preview`         | The token is invalid, expired, or for another account or request.                             |
 | `revision_conflict`     | The object's current revision is not the expected one.                                        |
@@ -105,6 +110,13 @@ is wrong with its preview; committing the same preview again may succeed.
 | `concurrent_write`      | PostgreSQL aborted the commit to break a deadlock; the same preview may be committed again.   |
 | `unsupported_edit`      | The object is deleted, not the actor's, changes type, or cannot be kept in step (see below).  |
 | `source_unavailable`    | A declared source is missing, not a snapshot of its document, or one the member may not read. |
+
+Each refusal to write as an actor names its own cause.  Actors are public
+ActivityPub resources, so one code for every cause would hide nothing, while a
+developer could not tell an expired instance or a pending membership from a
+wrong ID.  The causes are checked in the order of the table, so an instance's
+expiry, which only its accepted members may read, is told only to them.
+`createObject` still answers `ActorNotFound` for all of them.
 
 
 Identity and documents

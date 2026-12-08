@@ -47,8 +47,10 @@ import {
   created,
   localActorId,
   localInstanceId,
+  remoteActorId,
   seedLocalActor,
   seedObjects,
+  seedRemoteActor,
 } from "./seed.test.ts";
 
 const AS = "https://www.w3.org/ns/activitystreams";
@@ -948,13 +950,43 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
     });
   });
 
+  it("names why an actor cannot be written as", async () => {
+    await withFederation(async (harness) => {
+      await seedMember(harness.db);
+      await seedRemoteActor(harness.db);
+      const env = await environment(harness);
+      for (const [actorId, expected] of [
+        [uuidV7(), "actor_not_found"],
+        [remoteActorId, "actor_not_local"],
+      ] as const) {
+        const outcome = await previewLocalWrite(
+          env,
+          PRINCIPAL,
+          create(NOTE, undefined, { actorId }),
+        );
+        assert.ok(!outcome.ok);
+        assert.equal(outcome.error.type, expected);
+      }
+    });
+  });
+
   it("checks membership on every preview and commit", async () => {
-    for (const scenario of ["pending", "missing", "expired", "deleted"]) {
+    for (const [scenario, expected] of [
+      ["pending", "membership_pending"],
+      ["missing", "not_instance_member"],
+      ["expired", "instance_expired"],
+      ["deleted", "actor_deleted"],
+    ] as const) {
       await withFederation(async (harness) => {
         await seedMember(harness.db, scenario !== "pending");
         const env = await environment(harness);
         const preview = await previewLocalWrite(env, PRINCIPAL, create(NOTE));
-        assert.ok(scenario === "pending" ? !preview.ok : preview.ok);
+        if (scenario === "pending") {
+          assert.ok(!preview.ok);
+          assert.equal(preview.error.type, expected);
+        } else {
+          assert.ok(preview.ok);
+        }
         if (scenario === "missing") {
           await harness.db.delete(schema.instanceMembers);
         } else if (scenario === "expired") {
@@ -974,9 +1006,31 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
         assert.ok(!outcome.ok);
         assert.equal(
           outcome.error.type,
-          scenario === "pending" ? "stale_preview" : "actor_not_found",
+          scenario === "pending" ? "stale_preview" : expected,
         );
         assert.deepEqual(await counts(harness.db), before);
+      });
+    }
+  });
+
+  it("tells an expired instance only to its accepted members", async () => {
+    for (const [scenario, expected] of [
+      ["missing", "not_instance_member"],
+      ["pending", "membership_pending"],
+      ["accepted", "instance_expired"],
+    ] as const) {
+      await withFederation(async (harness) => {
+        await seedMember(harness.db, scenario !== "pending");
+        if (scenario === "missing") {
+          await harness.db.delete(schema.instanceMembers);
+        }
+        await harness.db
+          .update(schema.localInstances)
+          .set({ expires: created });
+        const env = await environment(harness);
+        const outcome = await previewLocalWrite(env, PRINCIPAL, create(NOTE));
+        assert.ok(!outcome.ok);
+        assert.equal(outcome.error.type, expected);
       });
     }
   });

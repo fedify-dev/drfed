@@ -151,6 +151,11 @@ To be released.
     `@drfed/models/resource` also accept addressing occurrences with their
     source positions.
     [[#152], [#173] by Hong Minhee\]
+ -  A refusal of `previewLocalWrite()` and `commitLocalWrite()` to write as
+    an actor names its cause: `actor_not_found`, `actor_not_local`,
+    `actor_deleted`, `not_instance_member`, `membership_pending`, or
+    `instance_expired`.
+    [[#194]]
  -  Added `@drfed/models/expansion`, whose `expandDocument()` expands a
     document with the JSON-LD processor Fedify uses, reading only preloaded
     and given contexts, and reports the terms it dropped or kept as blank node
@@ -278,6 +283,7 @@ To be released.
 [#173]: https://github.com/fedify-dev/drfed/pull/173
 [#186]: https://github.com/fedify-dev/drfed/issues/186
 [#189]: https://github.com/fedify-dev/drfed/pull/189
+[#194]: https://github.com/fedify-dev/drfed/issues/194
 [#200]: https://github.com/fedify-dev/drfed/issues/200
 [#202]: https://github.com/fedify-dev/drfed/pull/202
 [#204]: https://github.com/fedify-dev/drfed/issues/204

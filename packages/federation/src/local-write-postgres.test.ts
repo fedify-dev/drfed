@@ -400,7 +400,7 @@ describe("commitLocalWrite() on PostgreSQL", () => {
           // The writer goes on only once the revocation has committed.
           const outcome = await pending;
           assert.ok(outcome != null && !outcome.ok);
-          assert.equal(outcome.error.type, "actor_not_found");
+          assert.equal(outcome.error.type, "not_instance_member");
           assert.equal(await env.db.$count(schema.resourceRevisions), 0);
         } finally {
           await holder.client.end();
@@ -438,7 +438,7 @@ describe("commitLocalWrite() on PostgreSQL", () => {
           });
           const outcome = await pending;
           assert.ok(outcome != null && !outcome.ok);
-          assert.equal(outcome.error.type, "actor_not_found");
+          assert.equal(outcome.error.type, "instance_expired");
           assert.equal(await env.db.$count(schema.resourceRevisions), 0);
         } finally {
           await holder.client.end();
@@ -479,7 +479,7 @@ describe("commitLocalWrite() on PostgreSQL", () => {
           // inserted one, so it may not rely on that one.
           const outcome = await pending;
           assert.ok(outcome != null && !outcome.ok);
-          assert.equal(outcome.error.type, "actor_not_found");
+          assert.equal(outcome.error.type, "not_instance_member");
           assert.equal(await env.db.$count(schema.resourceRevisions), 0);
         } finally {
           await holder.client.end();
