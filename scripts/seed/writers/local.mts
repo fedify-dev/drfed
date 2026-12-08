@@ -25,7 +25,7 @@ import {
   commitLocalWrite,
   previewLocalWrite,
 } from "@drfed/federation/local-write";
-import { unreadableRevisions } from "@drfed/graphql/readable";
+import { unreadableSources } from "@drfed/graphql/readable";
 import type { Database } from "@drfed/models";
 import { loadCurrentResourceRevision } from "@drfed/models/resource-revision";
 import type { Uuid } from "@drfed/models/uuid";
@@ -100,13 +100,7 @@ export function createWriter(
 ): Writer {
   const principal = { accountId: member.accountId };
   const access = {
-    unreadableRevisions: async (ids: readonly Uuid[]) => {
-      const account = await env.db.query.accounts.findFirst({
-        where: { id: member.accountId },
-      });
-      if (account == null) throw new Error("The member has no account.");
-      return await unreadableRevisions({ db: env.db, account }, ids);
-    },
+    unreadableRevisions: unreadableSources(env.db, member.accountId),
   };
   const commit = async (
     request: LocalWriteRequest,

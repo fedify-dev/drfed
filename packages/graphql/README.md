@@ -118,10 +118,11 @@ viewer may not read the source revision, and nothing else of the document
 changes.  See [resource revision internals].
 
 `unreadableRevisions(viewer, ids)` in `@drfed/graphql/readable` tells which
-revisions a viewer may not read by the same rule.  Pass it to
-`previewLocalWrite()` and `commitLocalWrite()` of
-`@drfed/federation/local-write`, which check that a writer declares as
-sources only revisions they may read.
+revisions a viewer may not read by the same rule.  Pass
+`unreadableSources(db, accountId)` to `previewLocalWrite()` and
+`commitLocalWrite()` of `@drfed/federation/local-write`, which check that a
+writer declares as sources only revisions they may read; in a commit, it locks
+the rows the rule reads until the commit ends.
 
 [resource revision internals]: https://drfed.org/internals/resource-revisions#graphql-reads
 

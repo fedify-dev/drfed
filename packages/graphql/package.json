@@ -129,6 +129,7 @@
     "@electric-sql/pglite": "catalog:",
     "@logtape/testing-node": "catalog:",
     "@types/node": "catalog:",
+    "postgres": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:"
   },

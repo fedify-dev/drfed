@@ -129,6 +129,7 @@ export type LocalWriteErrorType =
   | "stale_preview"
   | "revision_conflict"
   | "resource_conflict"
+  | "concurrent_write"
   | "unsupported_edit"
   | "source_unavailable";
 
@@ -203,9 +204,16 @@ export interface PreviewOptions {
    * principal's access may change in between.  One the principal may not
    * read fails as one that does not exist does, with `source_unavailable`.
    * Required to declare sources.
+   *
+   * A preview passes no transaction, and the check must lock nothing.  A
+   * commit passes its transaction, after it has locked the acting actor; the
+   * check must read through it, never through another connection, and should
+   * lock the rows it decides by, so that a change to them waits until the
+   * commit ends instead of landing between the check and the save.
    */
   readonly unreadableRevisions?: (
     ids: readonly Uuid[],
+    tx?: Transaction,
   ) => Promise<ReadonlySet<Uuid>>;
 }
 

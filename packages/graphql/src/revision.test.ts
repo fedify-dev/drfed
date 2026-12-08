@@ -35,6 +35,7 @@ import {
   readableAsOfObjectRevision,
   selectReadableAsOfObjects,
   unreadableRevisions,
+  unreadableSources,
 } from "@drfed/graphql/readable";
 import type { SearchExpressionWire } from "@drfed/graphql/search-expression-wire";
 import { searchObjectsAsOf } from "@drfed/graphql/search-objects";
@@ -109,7 +110,7 @@ interface Writer {
  * @returns The options that pass the check to a local write.
  */
 const readerOf = (db: Database, account: Account): PreviewOptions => ({
-  unreadableRevisions: (ids) => unreadableRevisions({ db, account }, ids),
+  unreadableRevisions: unreadableSources(db, account.id),
 });
 
 async function withWriter(

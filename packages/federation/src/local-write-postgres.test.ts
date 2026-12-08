@@ -20,6 +20,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 
 import createFederation from "@drfed/federation";
 import {
@@ -42,6 +43,7 @@ import { loadCurrentResourceRevision } from "@drfed/models/resource-revision";
 import type { Uuid } from "@drfed/models/uuid";
 import { MemoryKvStore } from "@fedify/fedify";
 import { describe, it } from "@logtape/testing-node/autoload";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 
@@ -64,6 +66,8 @@ const postgresUrl = process.env.DRFED_TEST_POSTGRES_URL;
 const ACCOUNT_ID = "00000000-0000-4000-8000-000000000301" as Uuid;
 const SECOND_ACTOR_ID = "00000000-0000-4000-8000-000000000203" as Uuid;
 const PRINCIPAL = { accountId: ACCOUNT_ID };
+/** The SQLSTATE PostgreSQL aborts the victim of a deadlock with. */
+const DEADLOCK_DETECTED = "40P01";
 
 interface Connection {
   readonly db: Database;
@@ -176,6 +180,103 @@ async function previewToken(
 
 const options = { skip: postgresUrl == null };
 
+/** @returns The process ID of the server backend of the connection. */
+async function backendPid(client: postgres.Sql): Promise<number> {
+  const [row] = await client<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+  assert.ok(row != null);
+  return row.pid;
+}
+
+/**
+ * Waits until one backend waits for a lock another one holds, or any other
+ * one when none is given, such as when it waits in line behind another
+ * waiter.  It asks by their process IDs, since `pg_locks` shows the locks of
+ * every database in the cluster, and other tests may wait for locks at the
+ * same time.
+ */
+async function waitUntilBlocked(
+  client: postgres.Sql | postgres.TransactionSql,
+  blocked: number,
+  by?: number,
+): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const [row] = await client<{ blocked: boolean }[]>`
+      SELECT coalesce(${by ?? null}::int = ANY(blockers), cardinality(blockers) > 0)
+        AS blocked
+      FROM (SELECT pg_blocking_pids(${blocked}::int) AS blockers) AS waits`;
+    if (row?.blocked === true) return;
+    await delay(50);
+  }
+  assert.fail(`Backend ${blocked} did not wait for ${by ?? "a lock"}.`);
+}
+
+/**
+ * Fails if the promise does not settle within a few seconds.
+ * @returns What the promise resolves to.
+ */
+async function settlesSoon<T>(promise: Promise<T>): Promise<T> {
+  const timer = new AbortController();
+  try {
+    return await Promise.race([
+      promise,
+      delay(5000, undefined, { signal: timer.signal }).then(() => {
+        throw new Error("It waited for a lock.");
+      }),
+    ]);
+  } finally {
+    timer.abort();
+  }
+}
+
+/**
+ * Commits a published write on its own connection, and runs a change on
+ * another one while the commit's transaction is open, after the commit has
+ * checked permission.  It lets the commit end only once the change waits.
+ * @returns The commit's outcome, and whether the change had settled before
+ *          the commit ended.
+ */
+async function commitDuringChange(
+  url: string,
+  env: LocalWriteEnvironment,
+  request: LocalWriteRequest,
+  token: string,
+  change: (client: postgres.Sql) => Promise<unknown>,
+): Promise<{ outcome: CommitOutcome; changedFirst: boolean }> {
+  const [writer, changer, observer] = [
+    connect(url),
+    connect(url),
+    connect(url),
+  ];
+  try {
+    const writerPid = await backendPid(writer.client);
+    const changerPid = await backendPid(changer.client);
+    let changing: Promise<unknown> | undefined;
+    let changedFirst = false;
+    const outcome = await commitLocalWrite(
+      { ...env, db: writer.db },
+      PRINCIPAL,
+      request,
+      {
+        previewToken: token,
+        reserveDispatch: async () => {
+          changing = (async () => {
+            await change(changer.client);
+            changedFirst = true;
+          })();
+          await waitUntilBlocked(observer.client, changerPid, writerPid);
+        },
+      },
+    );
+    const settled = changedFirst;
+    await changing;
+    return { outcome, changedFirst: settled };
+  } finally {
+    await Promise.all(
+      [writer, changer, observer].map(({ client }) => client.end()),
+    );
+  }
+}
+
 describe("commitLocalWrite() on PostgreSQL", () => {
   it(
     "saves a token's resources once when two commits race",
@@ -236,6 +337,9 @@ describe("commitLocalWrite() on PostgreSQL", () => {
         const holder = connect(url);
         const connections = [connect(url), connect(url)];
         try {
+          const writerPids = await Promise.all(
+            connections.map(({ client }) => backendPid(client)),
+          );
           let pending: Promise<CommitOutcome[]> | undefined;
           // Holding a recipient in the middle stops both writers there.  In
           // opposite orders, each would by then hold the recipients the other
@@ -254,13 +358,8 @@ describe("commitLocalWrite() on PostgreSQL", () => {
                 ),
               ),
             );
-            for (let attempt = 0; attempt < 100; attempt += 1) {
-              const [row] = await tx`
-              SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted`;
-              if ((row?.waiting ?? 0) >= 2) break;
-              await new Promise((resolve) => {
-                setTimeout(resolve, 50);
-              });
+            for (const pid of writerPids) {
+              await waitUntilBlocked(tx, pid);
             }
           });
           const outcomes = await pending!;
@@ -284,6 +383,8 @@ describe("commitLocalWrite() on PostgreSQL", () => {
         const holder = connect(url);
         const writer = connect(url);
         try {
+          const holderPid = await backendPid(holder.client);
+          const writerPid = await backendPid(writer.client);
           let pending: ReturnType<typeof commitLocalWrite> | undefined;
           await holder.client.begin(async (tx) => {
             await tx`SELECT id FROM actors WHERE id = ${localActorId} FOR UPDATE`;
@@ -293,15 +394,7 @@ describe("commitLocalWrite() on PostgreSQL", () => {
               request,
               { previewToken: token },
             );
-            // Wait until the writer is blocked on the actor row.
-            for (let attempt = 0; attempt < 100; attempt += 1) {
-              const [row] = await tx`
-              SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted`;
-              if ((row?.waiting ?? 0) > 0) break;
-              await new Promise((resolve) => {
-                setTimeout(resolve, 50);
-              });
-            }
+            await waitUntilBlocked(tx, writerPid, holderPid);
             await tx`DELETE FROM instance_members WHERE account_id = ${ACCOUNT_ID}`;
           });
           // The writer goes on only once the revocation has committed.
@@ -312,6 +405,239 @@ describe("commitLocalWrite() on PostgreSQL", () => {
         } finally {
           await holder.client.end();
           await writer.client.end();
+        }
+      });
+    },
+  );
+
+  it(
+    "sees an instance expired while it waited for the actor's lock",
+    options,
+    async () => {
+      await withDatabase(async (url, env) => {
+        const request = note([PUBLIC_IRI]);
+        const token = await previewToken(env, request);
+        const holder = connect(url);
+        const writer = connect(url);
+        try {
+          const holderPid = await backendPid(holder.client);
+          const writerPid = await backendPid(writer.client);
+          let pending: ReturnType<typeof commitLocalWrite> | undefined;
+          await holder.client.begin(async (tx) => {
+            await tx`SELECT id FROM actors WHERE id = ${localActorId} FOR UPDATE`;
+            pending = commitLocalWrite(
+              { ...env, db: writer.db },
+              PRINCIPAL,
+              request,
+              { previewToken: token },
+            );
+            await waitUntilBlocked(tx, writerPid, holderPid);
+            await tx`
+              UPDATE local_instances SET expires = now() - interval '1 day'
+              WHERE id = ${localInstanceId}`;
+          });
+          const outcome = await pending;
+          assert.ok(outcome != null && !outcome.ok);
+          assert.equal(outcome.error.type, "actor_not_found");
+          assert.equal(await env.db.$count(schema.resourceRevisions), 0);
+        } finally {
+          await holder.client.end();
+          await writer.client.end();
+        }
+      });
+    },
+  );
+
+  it(
+    "decides by the membership it locked, not by one replaced while it waited",
+    options,
+    async () => {
+      await withDatabase(async (url, env) => {
+        const request = note([PUBLIC_IRI]);
+        const token = await previewToken(env, request);
+        const holder = connect(url);
+        const writer = connect(url);
+        try {
+          const holderPid = await backendPid(holder.client);
+          const writerPid = await backendPid(writer.client);
+          let pending: ReturnType<typeof commitLocalWrite> | undefined;
+          await holder.client.begin(async (tx) => {
+            await tx`DELETE FROM instance_members WHERE account_id = ${ACCOUNT_ID}`;
+            await tx`
+              INSERT INTO instance_members
+                (account_id, instance_id, accepted, created)
+              VALUES (${ACCOUNT_ID}, ${localInstanceId}, now(), now())`;
+            pending = commitLocalWrite(
+              { ...env, db: writer.db },
+              PRINCIPAL,
+              request,
+              { previewToken: token },
+            );
+            await waitUntilBlocked(tx, writerPid, holderPid);
+          });
+          // The writer's lock skipped the deleted row and did not lock the
+          // inserted one, so it may not rely on that one.
+          const outcome = await pending;
+          assert.ok(outcome != null && !outcome.ok);
+          assert.equal(outcome.error.type, "actor_not_found");
+          assert.equal(await env.db.$count(schema.resourceRevisions), 0);
+        } finally {
+          await holder.client.end();
+          await writer.client.end();
+        }
+      });
+    },
+  );
+
+  it(
+    "keeps all its writes or none when PostgreSQL breaks a deadlock it is in",
+    options,
+    async () => {
+      await withDatabase(async (url, env) => {
+        const request: CreateRequest = {
+          operation: "create",
+          actorId: localActorId,
+          document: {
+            "@context": "https://www.w3.org/ns/activitystreams",
+            type: "Like",
+            object: "https://remote.example/notes/1",
+            to: [PUBLIC_IRI],
+          },
+          resources: [{ path: [], kind: "activity" }],
+          publish: true,
+        };
+        const token = await previewToken(env, request);
+        await env.db.execute(sql`
+          CREATE TABLE deadlock_probes (id integer PRIMARY KEY)`);
+        await env.db.execute(sql`INSERT INTO deadlock_probes VALUES (1), (2)`);
+        const holder = connect(url);
+        const writer = connect(url);
+        try {
+          const holderPid = await backendPid(holder.client);
+          const writerPid = await backendPid(writer.client);
+          let pending: ReturnType<typeof commitLocalWrite> | undefined;
+          // PostgreSQL aborts either one; which depends on when the deadlock
+          // check of each runs.
+          const held = await holder.client
+            .begin(async (tx) => {
+              await tx`SELECT 1 FROM deadlock_probes WHERE id = 2 FOR UPDATE`;
+              pending = commitLocalWrite(
+                { ...env, db: writer.db },
+                PRINCIPAL,
+                request,
+                {
+                  previewToken: token,
+                  reserveDispatch: async (inner) => {
+                    await inner.execute(sql`
+                      SELECT 1 FROM deadlock_probes WHERE id = 1 FOR UPDATE`);
+                    await inner.execute(sql`
+                      SELECT 1 FROM deadlock_probes WHERE id = 2 FOR UPDATE`);
+                  },
+                },
+              );
+              await waitUntilBlocked(tx, writerPid, holderPid);
+              await tx`SELECT 1 FROM deadlock_probes WHERE id = 1 FOR UPDATE`;
+            })
+            .then(
+              () => undefined,
+              (error: unknown) => error,
+            );
+          const outcome = await pending;
+          assert.ok(outcome != null);
+          if (held === undefined) {
+            assert.ok(!outcome.ok);
+            assert.equal(outcome.error.type, "concurrent_write");
+            assert.equal(await env.db.$count(schema.resourceRevisions), 0);
+          } else {
+            assert.equal((held as { code?: unknown }).code, DEADLOCK_DETECTED);
+            assert.ok(outcome.ok, JSON.stringify(!outcome.ok && outcome.error));
+            assert.equal(await env.db.$count(schema.resourceRevisions), 1);
+          }
+        } finally {
+          await holder.client.end();
+          await writer.client.end();
+        }
+      });
+    },
+  );
+
+  for (const [name, change] of [
+    [
+      "a membership revocation",
+      (client: postgres.Sql) =>
+        client`DELETE FROM instance_members WHERE account_id = ${ACCOUNT_ID}`,
+    ],
+    [
+      "an expiry change",
+      (client: postgres.Sql) =>
+        client`
+          UPDATE local_instances SET expires = now() - interval '1 day'
+          WHERE id = ${localInstanceId}`,
+    ],
+  ] as const) {
+    it(
+      `makes ${name} started during a commit wait for the commit`,
+      options,
+      async () => {
+        await withDatabase(async (url, env) => {
+          const request: CreateRequest = {
+            operation: "create",
+            actorId: localActorId,
+            document: {
+              "@context": "https://www.w3.org/ns/activitystreams",
+              type: "Like",
+              object: "https://remote.example/notes/1",
+              to: [PUBLIC_IRI],
+            },
+            resources: [{ path: [], kind: "activity" }],
+            publish: true,
+          };
+          const token = await previewToken(env, request);
+          const { outcome, changedFirst } = await commitDuringChange(
+            url,
+            env,
+            request,
+            token,
+            change,
+          );
+          assert.ok(outcome.ok, JSON.stringify(!outcome.ok && outcome.error));
+          assert.equal(changedFirst, false);
+          // The change went on once the commit had ended.
+          assert.equal(
+            (await previewLocalWrite(env, PRINCIPAL, request)).ok,
+            false,
+          );
+        });
+      },
+    );
+  }
+});
+
+describe("previewLocalWrite() on PostgreSQL", () => {
+  it(
+    "takes no lock, so rows locked elsewhere do not stop it",
+    options,
+    async () => {
+      await withDatabase(async (url, env) => {
+        const request = note([PUBLIC_IRI]);
+        const holder = connect(url);
+        try {
+          await holder.client.begin(async (tx) => {
+            await tx`SELECT id FROM actors WHERE id = ${localActorId} FOR UPDATE`;
+            await tx`
+              SELECT 1 FROM instance_members
+              WHERE account_id = ${ACCOUNT_ID} FOR UPDATE`;
+            await tx`
+              SELECT 1 FROM local_instances
+              WHERE id = ${localInstanceId} FOR UPDATE`;
+            const preview = await settlesSoon(
+              previewLocalWrite(env, PRINCIPAL, request),
+            );
+            assert.ok(preview.ok);
+          });
+          assert.equal(await env.db.$count(schema.resourceRevisions), 0);
+        } finally {
+          await holder.client.end();
         }
       });
     },

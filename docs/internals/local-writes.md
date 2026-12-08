@@ -75,12 +75,23 @@ restart only makes outstanding previews stale.
 
 A commit requires a matching, unexpired token and saves exactly its values. It
 locks the acting actor row, then reads permission in a later statement, so a
-membership revoked while it waited is seen. It prepares the document again
-under that lock, registers every IRI it may need once in sorted order, locks
-the resources it writes in IRI order, and writes in one transaction. Failures
-after the first write throw out of the transaction; nothing partial is left. A
-replayed token finds its resources already saved (`resource_conflict`) or the
-object already changed (`revision_conflict`).
+membership revoked while it waited is seen. It locks the member's membership
+and the instance's local row `FOR SHARE` and decides by the rows it locked,
+since a row deleted and inserted again while the lock waited is skipped rather
+than locked. It then locks the canonical resources of the declared sources
+`FOR SHARE` and the object it edits or deletes, all in ID order, and checks the
+declared sources in the same transaction, so a revocation, an expiry change or
+a change to a source's readability waits until the commit ends instead of
+landing between the check and the save. Revision writers lock a resource's
+canonical row first, so a writer of a source waits at its first lock instead of
+in a cycle with the check. It prepares the document again under those locks,
+registers every IRI it may need once in sorted order, locks the resources it
+writes in IRI order, and writes in one transaction. Failures after the first
+write throw out of the transaction; nothing partial is left. A replayed token
+finds its resources already saved (`resource_conflict`) or the object already
+changed (`revision_conflict`). A commit PostgreSQL aborts to break a deadlock
+with another transaction fails with `concurrent_write` instead, since nothing
+is wrong with its preview; committing the same preview again may succeed.
 
 | Error                   | Meaning                                                                                       |
 | ----------------------- | --------------------------------------------------------------------------------------------- |
@@ -90,7 +101,8 @@ object already changed (`revision_conflict`).
 | `invalid_instance_host` | The stored instance host cannot be parsed by this server.                                     |
 | `stale_preview`         | The token is invalid, expired, or for another account or request.                             |
 | `revision_conflict`     | The object's current revision is not the expected one.                                        |
-| `resource_conflict`     | The resources were already saved, or an IRI is another kind of resource.                      |
+| `resource_conflict`     | The resources were already saved, or an IRI is another kind.                                  |
+| `concurrent_write`      | PostgreSQL aborted the commit to break a deadlock; the same preview may be committed again.   |
 | `unsupported_edit`      | The object is deleted, not the actor's, changes type, or cannot be kept in step (see below).  |
 | `source_unavailable`    | A declared source is missing, not a snapshot of its document, or one the member may not read. |
 
@@ -183,16 +195,25 @@ found in this order:
     member may not read.
 
     The local write operations do not decide who may read a revision.  The
-    caller passes `unreadableRevisions(ids)` in the options of both
+    caller passes `unreadableRevisions(ids, tx)` in the options of both
     `previewLocalWrite()` and `commitLocalWrite()`, which check the declared
     revisions again, since the member's access may change after the
-    preview.  GraphQL's rule is `unreadableRevisions(viewer, ids)` in
-    `@drfed/graphql/readable`:
+    preview.  A preview passes no transaction, and the check locks nothing.
+    A commit passes its transaction after locking the acting actor; the check
+    reads through it and locks the rows it decides by, so that a change to
+    them waits for the commit.  GraphQL's rule is
+    `unreadableSources(db, accountId)` in `@drfed/graphql/readable`, which
+    reads the account as stored and, in a commit, locks `FOR SHARE` the
+    account row, its `instance_members` rows, the canonical `resources`,
+    legacy typed, and `resource_heads` rows of the sources' resources, in
+    the order revision writers lock them, and then the inbound
+    `activity_deliveries` rows whose receipts or carried marks may open a
+    source.  It decides memberships by the rows it locked, and counts
+    evidence only from the deliveries it locked:
 
     ~~~~ ts
     const access = {
-      unreadableRevisions: (ids: readonly Uuid[]) =>
-        unreadableRevisions({ db, account }, ids),
+      unreadableRevisions: unreadableSources(db, principal.accountId),
     };
     await previewLocalWrite(env, principal, request, access);
     ~~~~

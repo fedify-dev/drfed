@@ -67,7 +67,7 @@ object with a generated `Update` or `Delete`.  A preview shows every value the
 server adds and returns a token; the commit saves exactly those values after
 checking permission again.  Saving never delivers anything.  A request may
 declare the revisions its embedded documents came from in `sources`; the
-caller then passes `unreadableRevisions()`, such as the one of
+caller then passes `unreadableRevisions()`, such as `unreadableSources()` of
 `@drfed/graphql/readable`, so that only revisions the member may read are
 accepted.  See the [local write internals] for the contract.
 

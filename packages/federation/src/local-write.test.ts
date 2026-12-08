@@ -56,6 +56,8 @@ const ROOT_ORIGIN = new URL("https://drfed.org");
 const ACCOUNT_ID = "00000000-0000-4000-8000-000000000301" as Uuid;
 const PRINCIPAL = { accountId: ACCOUNT_ID };
 const ACTOR_IRI = `https://test-instance.drfed.org/users/${localActorId}`;
+/** The SQLSTATE PostgreSQL aborts the victim of a deadlock with. */
+const DEADLOCK_DETECTED = "40P01";
 const NOTE = {
   "@context": AS,
   type: "Note",
@@ -1084,6 +1086,38 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
       );
       // Saved without a legacy typed row; it is served from its revision.
       assert.equal(await harness.db.$count(schema.activities), 0);
+    });
+  });
+
+  it("fails with concurrent_write and rolls everything back when a deadlock aborts it", async () => {
+    await withFederation(async (harness) => {
+      await seedMember(harness.db);
+      const env = await environment(harness);
+      const request = create(
+        {
+          "@context": AS,
+          type: "Like",
+          object: "https://remote.example/notes/1",
+          to: [PUBLIC_IRI],
+        },
+        [{ path: [], kind: "activity" }],
+        { publish: true },
+      );
+      const preview = await previewLocalWrite(env, PRINCIPAL, request);
+      assert.ok(preview.ok);
+      const before = await counts(harness.db);
+      // Drizzle wraps the error of the driver, which carries the SQLSTATE.
+      const deadlock = Object.assign(new Error("deadlock detected"), {
+        code: DEADLOCK_DETECTED,
+      });
+      const outcome = await commitLocalWrite(env, PRINCIPAL, request, {
+        previewToken: preview.preview.token,
+        reserveDispatch: () =>
+          Promise.reject(new Error("Failed query", { cause: deadlock })),
+      });
+      assert.ok(!outcome.ok);
+      assert.equal(outcome.error.type, "concurrent_write");
+      assert.deepEqual(await counts(harness.db), before);
     });
   });
 

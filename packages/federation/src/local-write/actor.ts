@@ -37,11 +37,59 @@ export interface WritingActor {
 const actorNotFound = writeError("actor_not_found", "Can't find the actor.");
 
 /**
+ * Locks `FOR SHARE` the rows that decide whether the principal may write as
+ * an actor whose row is already locked: the principal's membership of the
+ * actor's instance and the instance's local row.  A row replaced while the
+ * lock waited, deleted and inserted again under the same key, is skipped
+ * rather than locked, and a later statement would see the new row unlocked;
+ * the decision is therefore made from what this returns.
+ * @returns Whether the locked rows let the principal write as the actor.
+ */
+async function lockPermission(
+  tx: Database | Transaction,
+  principal: WritePrincipal,
+  actorId: Uuid,
+): Promise<boolean> {
+  const [instance] = await tx
+    .select({ expires: schema.localInstances.expires })
+    .from(schema.localInstances)
+    .innerJoin(
+      schema.instances,
+      eq(schema.instances.localId, schema.localInstances.id),
+    )
+    .innerJoin(schema.actors, eq(schema.actors.instanceId, schema.instances.id))
+    .where(eq(schema.actors.id, actorId))
+    .for("share", { of: schema.localInstances });
+  const [membership] = await tx
+    .select({ accepted: schema.instanceMembers.accepted })
+    .from(schema.instanceMembers)
+    .innerJoin(
+      schema.actors,
+      eq(schema.actors.instanceId, schema.instanceMembers.instanceId),
+    )
+    .where(
+      and(
+        eq(schema.actors.id, actorId),
+        eq(schema.instanceMembers.accountId, principal.accountId),
+      ),
+    )
+    .for("share", { of: schema.instanceMembers });
+  return (
+    instance != null &&
+    Temporal.Instant.compare(instance.expires, Temporal.Now.instant()) > 0 &&
+    membership?.accepted != null
+  );
+}
+
+/**
  * Finds the local actor the principal may write as: a live local actor of an
  * unexpired local instance the principal is an accepted member of.  Inside a
- * transaction, the actor row is locked first, and permission is read by a
- * later statement, so that a membership revoked while this transaction waited
- * for the lock is seen.
+ * transaction, the actor row is locked first, and permission is read by
+ * later statements, so that a membership revoked while this transaction
+ * waited for the lock is seen.  The principal's membership and the
+ * instance's local row are then locked `FOR SHARE`, and permission is decided
+ * by the rows locked, so that a revocation or an expiry change waits until
+ * the transaction ends instead of landing before its save.
  * @returns The actor, or why the principal may not write as it.
  */
 export async function findWritingActor(
@@ -59,6 +107,7 @@ export async function findWritingActor(
       .where(eq(schema.actors.id, actorId))
       .for("update");
     if (locked == null) return actorNotFound;
+    if (!(await lockPermission(db, principal, actorId))) return actorNotFound;
   }
   const [actor] = await db
     .select({

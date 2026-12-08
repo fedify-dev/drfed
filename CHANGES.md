@@ -253,10 +253,24 @@ To be released.
     and `create` and `edit` requests accept `sources` to declare the revision
     an embedded document was loaded from.  Declaring sources requires the
     `unreadableRevisions` option of `previewLocalWrite()` and
-    `commitLocalWrite()`, such as `unreadableRevisions()` of the new
+    `commitLocalWrite()`, such as `unreadableSources()` of the new
     `@drfed/graphql/readable`; a source that is missing or that the member
     may not read fails alike with `source_unavailable`.
     [[#154], [#182] by Chanhaeng Lee, Hyeonseo Kim\]
+ -  `commitLocalWrite()` in `@drfed/federation/local-write` checks declared
+    sources inside its transaction, after locking the acting actor, and
+    passes the transaction to the `unreadableRevisions` option; it also locks
+    the member's membership and the instance's local row `FOR SHARE` and
+    decides by the rows it locked.  `unreadableSources()` in
+    `@drfed/graphql/readable` makes that check by the account as stored and
+    locks the rows it decides by.  A membership revocation, an expiry or
+    `admin` change, a new revision of a source's resource, or a new decision
+    of what a delivery that opens a source carried that starts during a
+    commit now waits until the commit ends, instead of landing
+    between the check and the save.  A commit that PostgreSQL aborts to break
+    a deadlock fails with `concurrent_write`, a new `LocalWriteErrorType`,
+    instead of throwing.
+    [[#204]]
 
 [#151]: https://github.com/fedify-dev/drfed/issues/151
 [#152]: https://github.com/fedify-dev/drfed/issues/152
@@ -266,6 +280,7 @@ To be released.
 [#189]: https://github.com/fedify-dev/drfed/pull/189
 [#200]: https://github.com/fedify-dev/drfed/issues/200
 [#202]: https://github.com/fedify-dev/drfed/pull/202
+[#204]: https://github.com/fedify-dev/drfed/issues/204
 
 
 Version 0.1.0
