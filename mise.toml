@@ -354,7 +354,7 @@ if "usage_debug" in $env {
   $env.LOGTAPE_TEST_LOWEST_LEVEL = "debug"
 }
 let shard = (if "usage_shard" in $env { [$"--test-shard=($env.usage_shard)"] } else { [] })
-node --test ...$shard "packages/*/src/**/*.test.ts" "packages/*/tools/**/*.test.mts" "scripts/seed/**/*.test.mts"
+node --test ...$shard "packages/*/src/**/*.test.ts" "packages/*/tools/**/*.test.mts" "scripts/seed/**/*.test.mts" scripts/test-legacy-resource-upgrade.mts
 '''
 
 [tasks."test:postgres"]
@@ -368,7 +368,8 @@ if "DRFED_TEST_POSTGRES_URL" not-in $env {
 if ($env.DRFED_TEST_POSTGRES_URL | str trim | is-empty) {
   error make {msg: "DRFED_TEST_POSTGRES_URL must not be empty."}
 }
-node --test packages/models/src/migration-session.test.ts packages/models/src/resource-revision-schema.test.ts packages/models/src/resource-revision.test.ts packages/models/src/resource-revision-typed.test.ts packages/models/src/resource-revision-migration.test.ts packages/models/src/resource-revision-receipt.test.ts packages/federation/src/local-write-postgres.test.ts packages/graphql/src/local-write-postgres.test.ts
+node --test packages/models/src/migration-session.test.ts packages/models/src/resource-revision-schema.test.ts packages/models/src/resource-revision.test.ts packages/models/src/resource-revision-typed.test.ts packages/models/src/resource-revision-migration.test.ts packages/models/src/resource-revision-receipt.test.ts packages/federation/src/local-write-postgres.test.ts packages/graphql/src/local-write-postgres.test.ts scripts/test-legacy-resource-upgrade.mts
+
 """
 
 [tasks.bump-version]
