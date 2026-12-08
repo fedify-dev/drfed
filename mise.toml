@@ -221,7 +221,10 @@ run = "hadolint docker/Containerfile"
 
 [tasks."check:shell"]
 description = "Lint the container image's shell scripts"
-run = "shellcheck docker/*.sh"
+run = """
+#!/usr/bin/env nu
+shellcheck ...(glob 'docker/*.sh' --no-dir)
+"""
 
 [tasks."check:packages"]
 description = "Check the package order against packages/ and the Containerfile"
