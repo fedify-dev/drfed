@@ -3235,7 +3235,7 @@ describe("Access to revisions across workspaces", () => {
 
 describe("Access to revisions by their own evidence", () => {
   it("opens no earlier private revision by a later public one, nor tells of it by paging", async () => {
-    await withWriter(async ({ harness, query }) => {
+    await withWriter(async ({ auth, harness, query, save }) => {
       const { db } = harness;
       const workspaceB = await seedWorkspace(db);
       const memberB = await seedViewer(db, { memberOf: workspaceB });
@@ -3244,6 +3244,52 @@ describe("Access to revisions by their own evidence", () => {
       const hidden = await receive(db, iri, [CAROL], "private");
       await receipt(db, hidden.revisionId, workspaceB);
       await receive(db, iri, [PUBLIC_IRI], "public again");
+      const [like] = await save(
+        { type: "Like", object: iri, to: [PUBLIC_IRI] },
+        ACTIVITY,
+      );
+      assert.ok(like != null);
+      const reference = `query($like: ID!, $revision: ID!) {
+        direct: node(id: $revision) { ... on ResourceRevision { document } }
+        like: node(id: $like) { ... on Resource {
+          currentRevision { root { relations(property: object) {
+            iri
+            resource {
+              currentRevision { sequence }
+              revision(sequence: 2) { document }
+            }
+          } } }
+        } }
+      }`;
+      const variables = {
+        like: globalId("Resource", like.id),
+        revision: revisionId(hidden.revisionId),
+      };
+      const following = (old: { document: unknown } | null) => ({
+        currentRevision: {
+          root: {
+            relations: [
+              {
+                iri,
+                resource: { currentRevision: { sequence: 3 }, revision: old },
+              },
+            ],
+          },
+        },
+      });
+      for (const viewer of [undefined, auth]) {
+        assert.deepEqual(await query(reference, variables, viewer), {
+          data: { direct: null, like: following(null) },
+        });
+      }
+      const privateRead = await query(reference, variables, memberB.auth);
+      assert.equal(privateRead.errors, undefined);
+      assert.equal(privateRead.data?.direct.document.content, "private");
+      assert.deepEqual(
+        privateRead.data?.like,
+        following(privateRead.data?.direct),
+      );
+
       const read = `query($id: ID!, $first: Int, $after: String) {
         node(id: $id) { ... on Resource {
           currentRevision { sequence }
