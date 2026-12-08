@@ -19,14 +19,29 @@
 
 import assert from "node:assert/strict";
 
+import {
+  type CreateRequest,
+  type LocalWriteEnvironment,
+  commitLocalWrite,
+  previewLocalWrite,
+} from "@drfed/federation/local-write";
+import {
+  loadActivitySnapshot,
+  parseVocab,
+  publicDocument,
+} from "@drfed/federation/serving";
 import { createYogaServer } from "@drfed/graphql";
 import { schema } from "@drfed/models";
+import { validateDocument } from "@drfed/models/document";
 import { PUBLIC_IRI } from "@drfed/models/resource";
+import type { Uuid } from "@drfed/models/uuid";
+import * as vocabulary from "@fedify/vocab";
 import { describe, it } from "@logtape/testing-node/autoload";
 import { eq } from "drizzle-orm";
 
 import { withTestHarness } from "./harness.test.ts";
 import {
+  accountId,
   globalId,
   localActorId,
   remoteActorId,
@@ -51,6 +66,157 @@ describe("createYogaServer()", () => {
 
 const actorIri = `https://test-instance.drfed.org/users/${localActorId}`;
 const accept = { accept: "application/activity+json" };
+
+describe("Published Activity Vocabulary documents", () => {
+  it("reads each saved type through GraphQL, its ActivityPub route, and the outbox", async () => {
+    const as = "https://www.w3.org/ns/activitystreams";
+    const types = Object.values(vocabulary)
+      .filter(
+        (value): value is typeof vocabulary.Activity =>
+          value === vocabulary.Activity ||
+          (typeof value === "function" &&
+            value.prototype instanceof vocabulary.Activity),
+      )
+      .map(({ typeId }) => typeId.href)
+      .filter(
+        (type) =>
+          type.startsWith(`${as}#`) &&
+          validateDocument({ "@context": as, type }).complete,
+      )
+      .toSorted();
+    assert.equal(types.length, 30);
+    await withTestHarness(async ({ db, federation, post }) => {
+      const auth = await seedAuthenticatedLocalInstance(db);
+      await seedLocalActor(db);
+      const principal = { accountId: accountId as Uuid };
+      const env: LocalWriteEnvironment = {
+        db,
+        federation,
+        rootOrigin: new URL("https://drfed.org"),
+        previewKey: await crypto.subtle.generateKey(
+          { name: "HMAC", hash: "SHA-256" },
+          false,
+          ["sign", "verify"],
+        ),
+      };
+      const ctx = federation.createContext(new URL(actorIri), undefined);
+      const fetchActivityPub = (iri: string) =>
+        federation.fetch(new Request(iri, { headers: accept }), {
+          contextData: undefined,
+        });
+      const fetchJson = async (iri: string) => {
+        const response = await fetchActivityPub(iri);
+        assert.equal(response.status, 200, iri);
+        return await response.json();
+      };
+      const extension = { ordered: [2, 1, 2], enabled: false, empty: null };
+      const iris: string[] = [];
+      for (const typeIri of types) {
+        const type = typeIri.slice(as.length + 1);
+        const draft = {
+          "@context": [as, { test: "https://example.test/vocab#" }],
+          type,
+          to: [PUBLIC_IRI],
+          bto: ["https://remote.example/users/blind"],
+          "test:extension": structuredClone(extension),
+        };
+        const request: CreateRequest = {
+          operation: "create",
+          actorId: localActorId,
+          document: draft,
+          resources: [{ path: [], kind: "activity" }],
+          publish: true,
+        };
+        const preview = await previewLocalWrite(env, principal, request);
+        assert.ok(preview.ok, type);
+        const committed = await commitLocalWrite(env, principal, request, {
+          previewToken: preview.preview.token,
+          // The test exercises publication, not network delivery.
+          reserveDispatch: () => Promise.resolve(),
+        });
+        assert.ok(committed.ok, type);
+        const [saved] = committed.result.resources;
+        assert.ok(saved != null, type);
+
+        const route = type === "Create" ? "creates" : "activities";
+        assert.ok(
+          saved.iri.startsWith(`${new URL(actorIri).origin}/ap/${route}/`),
+          type,
+        );
+        const stored = await loadActivitySnapshot(db, saved.id);
+        assert.equal(stored?.revisionId, saved.revisionId, type);
+        const { published } = saved.document;
+        assert.equal(typeof published, "string", type);
+        const expected = {
+          ...draft,
+          id: saved.iri,
+          actor: actorIri,
+          published,
+        };
+        assert.deepEqual(stored?.document, expected, type);
+
+        const graphql = await post(
+          {
+            query: `query($id: ID!) { node(id: $id) { ... on Resource {
+              iri kind
+              currentRevision { kind document root { type iri extensions { key value } } }
+            } } }`,
+            variables: { id: globalId("Resource", saved.id) },
+          },
+          auth,
+        );
+        assert.deepEqual(
+          await graphql.json(),
+          {
+            data: {
+              node: {
+                iri: saved.iri,
+                kind: "activity",
+                currentRevision: {
+                  kind: "snapshot",
+                  document: expected,
+                  root: {
+                    type: typeIri,
+                    iri: saved.iri,
+                    extensions: [{ key: "test:extension", value: extension }],
+                  },
+                },
+              },
+            },
+          },
+          type,
+        );
+
+        const { bto: _, ...expectedPublic } = expected;
+        assert.deepEqual(await fetchJson(saved.iri), expectedPublic, type);
+        const wrongRoute = route === "creates" ? "activities" : "creates";
+        const wrongIri = saved.iri.replace(
+          `/ap/${route}/`,
+          `/ap/${wrongRoute}/`,
+        );
+        assert.equal((await fetchActivityPub(wrongIri)).status, 404, type);
+        const served = publicDocument(saved.document);
+        assert.deepEqual(served, expectedPublic, type);
+        assert.ok(served != null, type);
+        const vocab = await parseVocab(ctx, served);
+        assert.equal(vocabulary.getTypeId(vocab).href, typeIri);
+        assert.deepEqual(await vocab.toJsonLd(ctx), expectedPublic, type);
+        iris.push(saved.iri);
+      }
+      const outbox = `${actorIri}/outbox`;
+      assert.equal((await fetchJson(outbox)).totalItems, types.length);
+      const first = await fetchJson(`${outbox}?cursor=`);
+      assert.equal(typeof first.next, "string");
+      const last = await fetchJson(first.next);
+      assert.equal(last.next, undefined);
+      const ids = (items: { id: string }[]) => items.map(({ id }) => id);
+      assert.deepEqual(
+        [...ids(first.orderedItems), ...ids(last.orderedItems)],
+        iris.toReversed(),
+      );
+    });
+  });
+});
 
 const createMutation = `mutation Create($actor: ID!, $addressing: AddressingInput!) {
   createObject(actor: $actor, contentHtml: "<p>Hello</p>", addressing: $addressing) {

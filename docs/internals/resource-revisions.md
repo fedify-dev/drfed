@@ -356,18 +356,18 @@ Activity coverage audit
 -----------------------
 
 This is the starting inventory for [#156], not a record of passing runs.
-The [#149 document contract][document decisions] and the [validator's type
-and property rules][validator rules] define what the fixtures should prove.
+The [#149 document contract][document decisions] and the
+[validator's type and property rules][validator rules] define what the fixtures
+should prove.
 
 Every type below is in both the [storage fixture][storage coverage] and the
 [federation fixture][serving fixture]. The storage test writes and reloads
-revisions directly. The [federation test][serving coverage] takes the other
-path: it validates and saves through the common write operation, reloads the
-snapshot, fetches it at its ActivityPub route, checks its outbox membership,
-and checks the serialization input used by the sender. It checks that an
-extension survives and that blind addressing is present in storage but
-absent from the served document. This does not exercise the send or retry
-workflow.
+revisions directly. The [PGlite integration test][serving coverage] instead
+saves each activity once through the common write operation and reads it
+through GraphQL, its ActivityPub route, and the outbox. It also checks the
+serialization input used by the sender. Blind addressing stays in storage
+and GraphQL but is removed from ActivityPub output. This does not exercise
+the send or retry workflow.
 
 Additional contract checks to verify across surfaces:
 
@@ -386,18 +386,15 @@ Additional contract checks to verify across surfaces:
     `Remove`, `TentativeAccept`, `TentativeReject`, `View`: shared activity
     relations are representable; saving does not imply social side effects.
 
-The [GraphQL revision tests][revision coverage] cover representative reads,
-including `Undo(Like)`, `Arrive`, `Add`, unresolved IRIs, and saved snapshots
-beside current revisions. They do not run the all-type fixture through
-GraphQL. That is the first coverage gap: read the same saved resources
-through GraphQL and ActivityPub and compare each with the expected document
-for its surface.
+The [GraphQL revision tests][revision coverage] check `Undo(Like)`,
+`Accept(Follow)`, `Arrive`, `Add`, unresolved IRIs, and saved snapshots
+beside current revisions.
 
 The all-type fixture includes `Question` saved as a standalone activity, but
-without poll fields. Keep a standalone activity with choices and a closing
-condition separate from a `Question` saved on its own as an object and the
-`Create(Question)` / `Update(Question)` workflow. The latter two already have
-focused GraphQL and federation cases. IRI choices and scalar embedded choices
+without poll fields. Focused tests cover a standalone activity with choices
+and a closing condition separately from a `Question` saved on its own as an
+object and the `Create(Question)` / `Update(Question)` workflow.
+IRI choices and scalar embedded choices
 can produce compatibility warnings; conflicting choice modes are errors.
 Unchecked extensions are warning-only. Type arrays, contexts outside the
 offline allowlist, and non-null values of unimplemented known properties
@@ -408,7 +405,7 @@ such as `tag` are unsupported, not failures of the all-type fixture.
 [validator rules]: https://github.com/fedify-dev/drfed/tree/main/packages/models#supported-types-and-properties
 [storage coverage]: https://github.com/fedify-dev/drfed/blob/main/packages/models/src/resource-revision.test.ts
 [serving fixture]: https://github.com/fedify-dev/drfed/blob/main/packages/federation/src/serving-fixture.test.ts
-[serving coverage]: https://github.com/fedify-dev/drfed/blob/main/packages/federation/src/serving.test.ts
+[serving coverage]: https://github.com/fedify-dev/drfed/blob/main/packages/graphql/src/activitypub-integration.test.ts
 [revision coverage]: https://github.com/fedify-dev/drfed/blob/main/packages/graphql/src/revision.test.ts
 
 
