@@ -358,6 +358,29 @@ single-choice version with `closed: false`.
 [poll validation contract]: https://github.com/fedify-dev/drfed/blob/main/packages/models/README.md#document-validation
 
 
+GraphQL
+-------
+
+`previewLocalCreate` and `commitLocalCreate` expose `create` without
+`publish`, so they never add an outbox item nor need a dispatch reservation.
+Both take the same `LocalCreateInput`; *packages/graphql/src/local-write.ts*
+decodes its Relay IDs into the request the token binds, and refuses a
+malformed ID or one of another type as `invalid_request` before the write
+runs.  `createYogaServer()` makes its own `previewKey` with
+`generatePreviewKey()` on the first preview or commit and never shares it,
+since the server both signs a token and verifies it.
+
+A preview shows each prepared document as saved, `bto` and `bcc` included,
+and its `root` read by meaning, as `ResourceRevision.root` reads it once
+saved.  Changes are `DocumentAddition`, `DocumentReplacement`, and
+`DocumentRemoval`, each with only the `before` and `after` its operation
+has, so a null there is a JSON `null`.  Failures are `LocalWriteFailure`
+with a `LocalWriteErrorCode` that every local write mutation shares.
+
+Edits and deletions will get their own preview and commit pairs, since their
+inputs differ.
+
+
 Compatibility
 -------------
 

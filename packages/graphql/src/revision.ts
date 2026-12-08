@@ -133,8 +133,12 @@ DocumentExtension.implement({
   }),
 });
 
-const DocumentDiagnostic = builder.objectRef<Diagnostic>("DocumentDiagnostic");
-DocumentDiagnostic.implement({
+const DocumentDiagnosticRef =
+  builder.objectRef<Diagnostic>("DocumentDiagnostic");
+/** A finding of the document validator. */
+export const DocumentDiagnostic: DrFedObjectRef<Diagnostic> =
+  DocumentDiagnosticRef;
+DocumentDiagnosticRef.implement({
   description: "A finding of the document validator.",
   fields: (t) => ({
     reason: t.exposeString("reason", {
@@ -198,7 +202,9 @@ interface Source {
 }
 const DocumentSource = builder.objectRef<Source>("DocumentSource");
 
-const DocumentNode = builder.objectRef<InterpretedNode>("DocumentNode");
+const DocumentNodeRef = builder.objectRef<InterpretedNode>("DocumentNode");
+/** A document read by meaning, as `interpretDocument()` reads it. */
+export const DocumentNode: DrFedObjectRef<InterpretedNode> = DocumentNodeRef;
 const DocumentPollChoice = builder.objectRef<PollChoice>("DocumentPollChoice");
 const DocumentRelation =
   builder.objectRef<RelationOccurrence>("DocumentRelation");
@@ -523,7 +529,7 @@ DocumentPoll.implement({
   }),
 });
 
-DocumentNode.implement({
+DocumentNodeRef.implement({
   description:
     "A vocabulary document of a saved revision, the root or one embedded in " +
     "it at any depth, read by meaning, whatever keys spell its properties.  " +
