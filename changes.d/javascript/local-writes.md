@@ -2,6 +2,8 @@
 links:
   '#152': https://github.com/fedify-dev/drfed/issues/152
   '#173': https://github.com/fedify-dev/drfed/pull/173
+  '#194': https://github.com/fedify-dev/drfed/issues/194
+  '#206': https://github.com/fedify-dev/drfed/pull/206
 ---
  -  Added `@drfed/federation/local-write`, the common write operations for
     local resources. `previewLocalWrite()` shows every value the server adds,
@@ -35,3 +37,13 @@ links:
     `@drfed/models/resource` also accept addressing occurrences with their
     source positions.
     [[#152], [#173] by Hong Minhee]
+
+ -  A refusal of `previewLocalWrite()` and `commitLocalWrite()` to write as
+    an actor names its cause: `actor_not_found`, `actor_not_local`,
+    `actor_deleted`, `not_instance_member`, `membership_pending`, or
+    `instance_expired`.
+    [[#194], [#206] by ChanHaeng Lee]
+
+ -  Added `generatePreviewKey()` to `@drfed/federation/local-write` to make
+    the preview key of `LocalWriteEnvironment`.
+    [[#194], [#206] by ChanHaeng Lee]

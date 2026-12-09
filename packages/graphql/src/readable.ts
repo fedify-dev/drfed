@@ -14,10 +14,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-import type { Database } from "@drfed/models";
+import type { Database, Transaction } from "@drfed/models";
 import { PUBLIC_IRI } from "@drfed/models/resource";
 import {
   type Account,
+  accounts,
   activities,
   activityDeliveries,
   actors,
@@ -38,10 +39,12 @@ import {
   type SQL,
   type SQLWrapper,
   and,
+  asc,
   eq,
   inArray,
   isNotNull,
   not,
+  or,
   sql,
 } from "drizzle-orm";
 import { type PgColumn, alias } from "drizzle-orm/pg-core";
@@ -56,12 +59,27 @@ export const PUBLIC_IRIS: readonly string[] = [
   "Public",
 ];
 
+/** The tables of legacy typed rows, which {@link readableResource} reads. */
+const LEGACY_TYPED_TABLES = [actors, objects, activities, collections] as const;
+
 /**
  * Who reads, and the database to decide what they may read in.
  */
 export interface Viewer {
-  readonly db: Database;
+  readonly db: Database | Transaction;
   readonly account?: Account;
+  /**
+   * The local instances the account is an accepted member of, when they were
+   * already read, such as from rows locked to decide by them.  Without it,
+   * they are read from `instance_members` where they are needed.
+   */
+  readonly memberships?: readonly Uuid[];
+  /**
+   * The inbound deliveries whose evidence counts, when they were locked to
+   * decide by them.  A delivery not among them, such as one linked after they
+   * were locked, opens nothing.  Without it, every delivery counts.
+   */
+  readonly deliveries?: readonly Uuid[];
 }
 
 /**
@@ -70,7 +88,7 @@ export interface Viewer {
  * @returns A query of their IDs.
  */
 export const memberInstances = (
-  db: Database,
+  db: Database | Transaction,
   accountId: Uuid,
   ...conditions: SQL[]
 ) =>
@@ -99,8 +117,13 @@ export const memberInstances = (
  * @returns The condition on the column.
  */
 export function viewableInstance(viewer: Viewer, instanceId: PgColumn): SQL {
-  const { account } = viewer;
+  const { account, memberships } = viewer;
   if (account == null) return sql`false`;
+  if (!account.admin && memberships != null) {
+    return memberships.length === 0
+      ? sql`false`
+      : inArray(instanceId, [...memberships]);
+  }
   return account.admin
     ? inArray(
         instanceId,
@@ -145,6 +168,13 @@ const associatedRelations = alias(revisionRelations, "associated_relations");
 const associatedReceipts = alias(revisionReceipts, "associated_receipts");
 const associatedDeliveries = alias(activityDeliveries, "associated_deliveries");
 const requestedInstance = alias(instances, "requested_instance");
+
+// Whether a delivery's evidence counts, as `Viewer.deliveries` tells.
+const countedDelivery = (viewer: Viewer, deliveryId: PgColumn): SQL => {
+  const counted = viewer.deliveries;
+  if (counted == null) return sql`true`;
+  return counted.length === 0 ? sql`false` : inArray(deliveryId, [...counted]);
+};
 
 const canReadInstance = (viewer: Viewer, instanceId: Uuid): SQL => sql`exists (
   select 1 from ${instances} ${requestedInstance}
@@ -422,6 +452,7 @@ const received = (viewer: Viewer, id: SQLWrapper, mark: PgColumn): SQL =>
       and ${deliveries.direction} = 'inbound'
       and ${mark}
       and ${viewableInstance(viewer, deliveries.instanceId)}
+      and ${countedDelivery(viewer, deliveries.id)}
   )`;
 
 // True for anything but an activity of a remote actor.
@@ -572,6 +603,7 @@ export function readableRevision(viewer: Viewer, id: SQLWrapper): SQL {
         where ${evidencedReceipts.revisionId} = ${evidenced.id}
           and ${receiptDeliveries.direction} = 'inbound'
           and ${viewableInstance(viewer, receiptDeliveries.instanceId)}
+          and ${countedDelivery(viewer, receiptDeliveries.id)}
       )
       or (
         exists (
@@ -631,6 +663,138 @@ export async function unreadableRevisions(
     );
   return new Set(rows.map(({ id }) => id));
 }
+
+/**
+ * Finds the revisions among the given IDs that an account may not read, as
+ * {@link readableRevision} decides, by the account as stored rather than as
+ * a request loaded it.  With `lock`, it first locks `FOR SHARE` the rows the
+ * decision reads that can change apart from the revisions: the account row,
+ * its `instance_members` rows, the canonical `resources`, legacy typed, and
+ * `resource_heads` rows of the revisions' resources, and the inbound
+ * `activity_deliveries` rows whose evidence may open them.  A transaction that
+ * changes any of them then waits until the one that locked them ends.  The
+ * resources are locked in the order revision writers lock them, the
+ * canonical row first and the current revision last, so that a writer waits
+ * at its first lock instead of in a cycle.  Memberships are decided by the
+ * rows locked, since a membership replaced while the lock waited would be
+ * seen by a later statement without a lock, and evidence is counted only
+ * from the deliveries locked, since one linked after them is not held.
+ * @param db The database, or the transaction to read and lock in.
+ * @param accountId The account that reads.
+ * @param ids The revision IDs.
+ * @param lock Whether to lock the rows the decision reads.
+ * @returns The IDs the account may not read.
+ */
+export async function unreadableRevisionsOf(
+  db: Database | Transaction,
+  accountId: Uuid,
+  ids: readonly Uuid[],
+  lock: boolean,
+): Promise<ReadonlySet<Uuid>> {
+  if (ids.length === 0) return new Set();
+  const accountQuery = db
+    .select()
+    .from(accounts)
+    .where(eq(accounts.id, accountId));
+  const [account] = await (lock ? accountQuery.for("share") : accountQuery);
+  if (account == null) return await unreadableRevisions({ db }, ids);
+  if (!lock || account.admin) {
+    return await unreadableRevisions({ db, account }, ids);
+  }
+  const revisionIds = [...new Set(ids)];
+  const sourceResources = db
+    .select({ id: resourceRevisions.resourceId })
+    .from(resourceRevisions)
+    .where(inArray(resourceRevisions.id, revisionIds));
+  const members = await db
+    .select({
+      instanceId: instanceMembers.instanceId,
+      accepted: instanceMembers.accepted,
+      local: instances.localId,
+    })
+    .from(instanceMembers)
+    .innerJoin(instances, eq(instanceMembers.instanceId, instances.id))
+    .where(eq(instanceMembers.accountId, accountId))
+    .for("share", { of: instanceMembers });
+  // PostgreSQL locks the rows after sorting them.
+  await db
+    .select({ id: resources.id })
+    .from(resources)
+    .where(inArray(resources.id, sourceResources))
+    .orderBy(asc(resources.id))
+    .for("share");
+  for (const table of LEGACY_TYPED_TABLES) {
+    // One table after another, in the order of the tables.
+    // oxlint-disable-next-line no-await-in-loop
+    await db
+      .select({ id: table.id })
+      .from(table)
+      .where(inArray(table.id, sourceResources))
+      .orderBy(asc(table.id))
+      .for("share");
+  }
+  await db
+    .select({ resourceId: resourceHeads.resourceId })
+    .from(resourceHeads)
+    .where(inArray(resourceHeads.resourceId, sourceResources))
+    .orderBy(asc(resourceHeads.resourceId))
+    .for("share");
+  // The inbound deliveries that may open a source: those with a receipt of
+  // one, and those linked to the activity of a source or to the activity
+  // that carried an object of one.  Each recomputation of what a delivery
+  // carried locks its row first, so it waits instead of taking receipts or
+  // marks away after the check.
+  const evidence = await db
+    .select({ id: activityDeliveries.id })
+    .from(activityDeliveries)
+    .where(
+      and(
+        eq(activityDeliveries.direction, "inbound"),
+        or(
+          inArray(
+            activityDeliveries.id,
+            db
+              .select({ id: revisionReceipts.deliveryId })
+              .from(revisionReceipts)
+              .where(inArray(revisionReceipts.revisionId, revisionIds)),
+          ),
+          inArray(activityDeliveries.activityId, sourceResources),
+          inArray(
+            activityDeliveries.activityId,
+            db
+              .select({ id: objects.activityId })
+              .from(objects)
+              .where(inArray(objects.id, sourceResources)),
+          ),
+        ),
+      ),
+    )
+    .orderBy(asc(activityDeliveries.id))
+    .for("share");
+  const memberships = members
+    .filter(({ accepted, local }) => accepted != null && local != null)
+    .map(({ instanceId }) => instanceId);
+  return await unreadableRevisions(
+    { db, account, memberships, deliveries: evidence.map(({ id }) => id) },
+    ids,
+  );
+}
+
+/**
+ * Checks the sources a local write declares as an account reads revisions,
+ * for the `unreadableRevisions` option of `previewLocalWrite()` and
+ * `commitLocalWrite()`.  A preview's check locks nothing; a commit's check
+ * runs in the commit's transaction and locks the rows it decides by, as
+ * {@link unreadableRevisionsOf} does, so that a permission change waits for
+ * the commit instead of landing between the check and the save.
+ * @param db The database.
+ * @param accountId The account that writes.
+ * @returns The check.
+ */
+export const unreadableSources =
+  (db: Database, accountId: Uuid) =>
+  (ids: readonly Uuid[], tx?: Transaction): Promise<ReadonlySet<Uuid>> =>
+    unreadableRevisionsOf(tx ?? db, accountId, ids, tx != null);
 
 /**
  * Finds the resources among the given IDs that the viewer may not read, as

@@ -20,6 +20,7 @@ import "./auth/entry.ts";
 import "./actor.ts";
 import "./object.ts";
 import "./revision.ts";
+import "./local-write.ts";
 import "./activity-delivery/entry.ts";
 import "./key.ts";
 import builder from "./builder.ts";

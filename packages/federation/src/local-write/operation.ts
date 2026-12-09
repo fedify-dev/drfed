@@ -37,7 +37,7 @@ import {
   writeTypedResourceRevision,
 } from "@drfed/models/resource-revision";
 import { type Uuid, uuidV7 } from "@drfed/models/uuid";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 
 import {
   type WritingActor,
@@ -107,28 +107,100 @@ function lookups(
   };
 }
 
+const sourceRevisionIds = (request: LocalWriteRequest): readonly Uuid[] =>
+  request.operation === "delete"
+    ? []
+    : (request.sources ?? []).map(({ revisionId }) => revisionId);
+
+/**
+ * Tells whether a request that declares sources lacks the check of which
+ * revisions the principal may read.
+ * @returns Why sources cannot be declared, or `null`.
+ */
+function missingSourceCheck(
+  request: LocalWriteRequest,
+  options: PreviewOptions | undefined,
+): LocalWriteError | null {
+  return sourceRevisionIds(request).length > 0 &&
+    typeof options?.unreadableRevisions !== "function"
+    ? writeError(
+        "invalid_request",
+        "Declaring sources requires a check of which revisions can be read.",
+      )
+    : null;
+}
+
+/**
+ * Locks the canonical resources a commit decides by or changes, all in one
+ * order: the resources of its declared sources `FOR SHARE`, and the object it
+ * edits or deletes as revision writers do.  Revision writers lock the
+ * canonical row first, so a writer of a source waits here at its first lock
+ * rather than in a cycle with the source check, and two commits that each
+ * edit what the other declares as a source wait for each other in ID order.
+ */
+async function lockCommitResources(
+  tx: Transaction,
+  request: LocalWriteRequest,
+): Promise<void> {
+  const sources = [...new Set(sourceRevisionIds(request))];
+  const rows =
+    sources.length === 0
+      ? []
+      : await tx
+          .selectDistinct({ id: schema.resourceRevisions.resourceId })
+          .from(schema.resourceRevisions)
+          .where(inArray(schema.resourceRevisions.id, sources));
+  const target =
+    request.operation === "create"
+      ? undefined
+      : (request.objectId.toLowerCase() as Uuid);
+  const ids = new Set(rows.map(({ id }) => id.toLowerCase() as Uuid));
+  if (target != null) ids.add(target);
+  for (const id of [...ids].sort()) {
+    await tx
+      .select({ id: schema.resources.id })
+      .from(schema.resources)
+      .where(eq(schema.resources.id, id))
+      .for(id === target ? "no key update" : "share");
+  }
+}
+
+/** PostgreSQL's SQLSTATE for a transaction it aborted to break a deadlock. */
+const DEADLOCK_DETECTED = "40P01";
+
+/**
+ * Tells whether an error, or one it was caused by, is PostgreSQL aborting the
+ * transaction to break a deadlock.
+ * @returns Whether it is.
+ */
+function isDeadlock(error: unknown): boolean {
+  for (
+    let cause: unknown = error;
+    cause != null && typeof cause === "object";
+    cause = "cause" in cause ? cause.cause : undefined
+  ) {
+    if ("code" in cause && cause.code === DEADLOCK_DETECTED) return true;
+  }
+  return false;
+}
+
 /**
  * Asks which of the revisions a request declares as sources the principal
- * may not read.  It runs before the commit's transaction, since the check
- * may read the database apart from it.
- * @returns Their lowercase IDs, or why sources cannot be declared.
+ * may not read.  A commit asks in its transaction, after locking the acting
+ * actor, so that the check can lock what it decides by; a preview asks
+ * without one.  The request must have passed {@link missingSourceCheck}.
+ * @returns Their lowercase IDs.
  */
 async function hiddenSources(
   request: LocalWriteRequest,
   options: PreviewOptions | undefined,
-): Promise<ReadonlySet<string> | LocalWriteError> {
-  const ids =
-    request.operation === "delete"
-      ? []
-      : (request.sources ?? []).map(({ revisionId }) => revisionId);
-  if (ids.length === 0) return new Set();
-  if (typeof options?.unreadableRevisions !== "function") {
-    return writeError(
-      "invalid_request",
-      "Declaring sources requires a check of which revisions can be read.",
-    );
+  tx?: Transaction,
+): Promise<ReadonlySet<string>> {
+  const ids = sourceRevisionIds(request);
+  if (ids.length === 0 || options?.unreadableRevisions == null) {
+    return new Set();
   }
-  const hidden = await options.unreadableRevisions(ids);
+  const hidden = await options.unreadableRevisions(ids, tx);
   return new Set([...hidden].map((id) => id.toLowerCase()));
 }
 
@@ -236,8 +308,9 @@ export async function previewLocalWrite(
 ): Promise<PreviewOutcome> {
   const requestError = checkRequest(request);
   if (requestError != null) return { ok: false, error: requestError };
+  const sourceError = missingSourceCheck(request, options);
+  if (sourceError != null) return { ok: false, error: sourceError };
   const hidden = await hiddenSources(request, options);
-  if (isLocalWriteError(hidden)) return { ok: false, error: hidden };
   const actor = await findWritingActor(
     env.db,
     env.rootOrigin,
@@ -357,8 +430,8 @@ function conflictError(request: LocalWriteRequest): LocalWriteError {
 }
 
 /**
- * Commits a previewed write in one transaction: it checks permission again
- * under the actor's lock, prepares the document again with the token's
+ * Commits a previewed write in one transaction: it checks permission and
+ * the declared sources again under the actor's lock, prepares the document again with the token's
  * values, and saves every new resource with its revision and indexes; an
  * edit or deletion also changes the current object and saves the generated
  * activity in the actor's outbox.  Any failure leaves nothing.  Saving never
@@ -408,8 +481,8 @@ export async function commitLocalWrite(
       ),
     };
   }
-  const hidden = await hiddenSources(request, options);
-  if (isLocalWriteError(hidden)) return { ok: false, error: hidden };
+  const sourceError = missingSourceCheck(request, options);
+  if (sourceError != null) return { ok: false, error: sourceError };
   try {
     const result = await env.db.transaction(async (tx) => {
       const fail = (error: LocalWriteError): never => {
@@ -424,6 +497,8 @@ export async function commitLocalWrite(
       );
       if (isLocalWriteError(actor)) fail(actor);
       const writer = actor as WritingActor;
+      await lockCommitResources(tx, request);
+      const hidden = await hiddenSources(request, options, tx);
       if (outboxed) await lockActorCollection(tx, writer.id, "outbox");
       const prepared = await prepare(
         env,
@@ -580,6 +655,15 @@ export async function commitLocalWrite(
         error: writeError(
           "unsupported_edit",
           "The object's current state cannot be changed safely.",
+        ),
+      };
+    }
+    if (isDeadlock(error)) {
+      return {
+        ok: false,
+        error: writeError(
+          "concurrent_write",
+          "A concurrent write got in the way of this one; commit it again.",
         ),
       };
     }

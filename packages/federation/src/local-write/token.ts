@@ -37,6 +37,20 @@ const TOKEN_LIFETIME_MS = 60 * 60 * 1000;
 const encoder = new TextEncoder();
 
 /**
+ * Generates a key for `LocalWriteEnvironment.previewKey`: a random
+ * HMAC-SHA256 key that never leaves the process, so that a restart makes
+ * outstanding previews stale.
+ * @returns The key.
+ */
+export async function generatePreviewKey(): Promise<CryptoKey> {
+  return await crypto.subtle.generateKey(
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"],
+  );
+}
+
+/**
  * Serializes JSON with sorted keys, so that equal requests digest equally.
  * @returns The canonical JSON text.
  */

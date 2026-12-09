@@ -778,8 +778,9 @@ revision is read by evidence of its own, through `readableRevision()` in
 *src/readable.ts*, never by the current state of its resource nor by where
 its embedded documents came from; only `DocumentNode.source` checks a source
 revision.  Filter revisions by it before paging, and use
-`unreadableRevisions()` wherever another layer, such as a local write's
-`sources`, must apply the same rule.
+`unreadableRevisions()` wherever another layer must apply the same rule; a
+local write's `sources` take `unreadableSources()`, which locks the rows the
+rule reads inside a commit.
 
 
 Search query changes

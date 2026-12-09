@@ -52,7 +52,8 @@ export function globalId(
     | "Object"
     | "Activity"
     | "Collection"
-    | "Resource",
+    | "Resource"
+    | "ResourceRevision",
   id: string,
 ): string {
   return Buffer.from(`${type}:${id}`).toString("base64");

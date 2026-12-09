@@ -11,7 +11,7 @@ links:
     and `create` and `edit` requests accept `sources` to declare the revision
     an embedded document was loaded from.  Declaring sources requires the
     `unreadableRevisions` option of `previewLocalWrite()` and
-    `commitLocalWrite()`, such as `unreadableRevisions()` of the new
+    `commitLocalWrite()`, such as `unreadableSources()` of the new
     `@drfed/graphql/readable`; a source that is missing or that the member
     may not read fails alike with `source_unavailable`.
     [[#154], [#182] by Chanhaeng Lee, Hyeonseo Kim]

@@ -420,7 +420,8 @@ readable only by the evidence above, and a local write may declare as a
 source only a revision its member may read, as
 [local writes](local-writes.md#embedded-document-sources) describe.
 `unreadableRevisions(viewer, ids)` in `@drfed/graphql/readable` applies the
-same rule to a set of revisions for that check.
+same rule to a set of revisions, and `unreadableSources(db, accountId)` makes
+that check for a local write, locking in a commit the rows the rule reads.
 
 Deletion hides no revision by itself: deleting a resource appends a whiteout,
 and its earlier revisions, like those of a resource whose author is deleted,

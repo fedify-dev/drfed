@@ -47,8 +47,10 @@ import {
   created,
   localActorId,
   localInstanceId,
+  remoteActorId,
   seedLocalActor,
   seedObjects,
+  seedRemoteActor,
 } from "./seed.test.ts";
 
 const AS = "https://www.w3.org/ns/activitystreams";
@@ -56,6 +58,8 @@ const ROOT_ORIGIN = new URL("https://drfed.org");
 const ACCOUNT_ID = "00000000-0000-4000-8000-000000000301" as Uuid;
 const PRINCIPAL = { accountId: ACCOUNT_ID };
 const ACTOR_IRI = `https://test-instance.drfed.org/users/${localActorId}`;
+/** The SQLSTATE PostgreSQL aborts the victim of a deadlock with. */
+const DEADLOCK_DETECTED = "40P01";
 const NOTE = {
   "@context": AS,
   type: "Note",
@@ -946,13 +950,43 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
     });
   });
 
+  it("names why an actor cannot be written as", async () => {
+    await withFederation(async (harness) => {
+      await seedMember(harness.db);
+      await seedRemoteActor(harness.db);
+      const env = await environment(harness);
+      for (const [actorId, expected] of [
+        [uuidV7(), "actor_not_found"],
+        [remoteActorId, "actor_not_local"],
+      ] as const) {
+        const outcome = await previewLocalWrite(
+          env,
+          PRINCIPAL,
+          create(NOTE, undefined, { actorId }),
+        );
+        assert.ok(!outcome.ok);
+        assert.equal(outcome.error.type, expected);
+      }
+    });
+  });
+
   it("checks membership on every preview and commit", async () => {
-    for (const scenario of ["pending", "missing", "expired", "deleted"]) {
+    for (const [scenario, expected] of [
+      ["pending", "membership_pending"],
+      ["missing", "not_instance_member"],
+      ["expired", "instance_expired"],
+      ["deleted", "actor_deleted"],
+    ] as const) {
       await withFederation(async (harness) => {
         await seedMember(harness.db, scenario !== "pending");
         const env = await environment(harness);
         const preview = await previewLocalWrite(env, PRINCIPAL, create(NOTE));
-        assert.ok(scenario === "pending" ? !preview.ok : preview.ok);
+        if (scenario === "pending") {
+          assert.ok(!preview.ok);
+          assert.equal(preview.error.type, expected);
+        } else {
+          assert.ok(preview.ok);
+        }
         if (scenario === "missing") {
           await harness.db.delete(schema.instanceMembers);
         } else if (scenario === "expired") {
@@ -972,9 +1006,31 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
         assert.ok(!outcome.ok);
         assert.equal(
           outcome.error.type,
-          scenario === "pending" ? "stale_preview" : "actor_not_found",
+          scenario === "pending" ? "stale_preview" : expected,
         );
         assert.deepEqual(await counts(harness.db), before);
+      });
+    }
+  });
+
+  it("tells an expired instance only to its accepted members", async () => {
+    for (const [scenario, expected] of [
+      ["missing", "not_instance_member"],
+      ["pending", "membership_pending"],
+      ["accepted", "instance_expired"],
+    ] as const) {
+      await withFederation(async (harness) => {
+        await seedMember(harness.db, scenario !== "pending");
+        if (scenario === "missing") {
+          await harness.db.delete(schema.instanceMembers);
+        }
+        await harness.db
+          .update(schema.localInstances)
+          .set({ expires: created });
+        const env = await environment(harness);
+        const outcome = await previewLocalWrite(env, PRINCIPAL, create(NOTE));
+        assert.ok(!outcome.ok);
+        assert.equal(outcome.error.type, expected);
       });
     }
   });
@@ -1084,6 +1140,38 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
       );
       // Saved without a legacy typed row; it is served from its revision.
       assert.equal(await harness.db.$count(schema.activities), 0);
+    });
+  });
+
+  it("fails with concurrent_write and rolls everything back when a deadlock aborts it", async () => {
+    await withFederation(async (harness) => {
+      await seedMember(harness.db);
+      const env = await environment(harness);
+      const request = create(
+        {
+          "@context": AS,
+          type: "Like",
+          object: "https://remote.example/notes/1",
+          to: [PUBLIC_IRI],
+        },
+        [{ path: [], kind: "activity" }],
+        { publish: true },
+      );
+      const preview = await previewLocalWrite(env, PRINCIPAL, request);
+      assert.ok(preview.ok);
+      const before = await counts(harness.db);
+      // Drizzle wraps the error of the driver, which carries the SQLSTATE.
+      const deadlock = Object.assign(new Error("deadlock detected"), {
+        code: DEADLOCK_DETECTED,
+      });
+      const outcome = await commitLocalWrite(env, PRINCIPAL, request, {
+        previewToken: preview.preview.token,
+        reserveDispatch: () =>
+          Promise.reject(new Error("Failed query", { cause: deadlock })),
+      });
+      assert.ok(!outcome.ok);
+      assert.equal(outcome.error.type, "concurrent_write");
+      assert.deepEqual(await counts(harness.db), before);
     });
   });
 

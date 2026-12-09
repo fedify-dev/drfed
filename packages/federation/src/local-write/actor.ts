@@ -16,7 +16,7 @@
 
 import { type Database, type Transaction, schema } from "@drfed/models";
 import { type Uuid, validateUuid } from "@drfed/models/uuid";
-import { and, eq, gt, inArray, isNotNull, isNull, ne } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 
 import { instanceUrl } from "../origin.ts";
 import {
@@ -34,14 +34,118 @@ export interface WritingActor {
   readonly origin: URL;
 }
 
-const actorNotFound = writeError("actor_not_found", "Can't find the actor.");
+const ACTOR_NOT_FOUND = writeError("actor_not_found", "Can't find the actor.");
+const ACTOR_NOT_LOCAL = writeError(
+  "actor_not_local",
+  "The actor is not an actor of a local instance.",
+);
+const ACTOR_DELETED = writeError("actor_deleted", "The actor was deleted.");
+const INSTANCE_EXPIRED = writeError(
+  "instance_expired",
+  "The actor's instance has expired.",
+);
+const NOT_INSTANCE_MEMBER = writeError(
+  "not_instance_member",
+  "The account is not a member of the actor's instance.",
+);
+const MEMBERSHIP_PENDING = writeError(
+  "membership_pending",
+  "The account's membership of the actor's instance is not accepted yet.",
+);
+
+/** What permission to write as an actor depends on, as stored. */
+interface ActorStanding {
+  readonly id: Uuid;
+  readonly iri: string;
+  readonly instanceId: Uuid;
+  readonly host: string;
+  readonly local: boolean;
+  readonly deleted: Temporal.Instant | null;
+  /** The local instance's expiry; null for a remote instance. */
+  readonly expires: Temporal.Instant | null;
+  /** Whether the principal has a membership; null when it has none. */
+  readonly accepted: boolean | null;
+}
+
+/**
+ * Tells why the principal may not write as an actor.  DrFed is a debugging
+ * tool and actors are public, so each refusal names its own cause rather than
+ * hiding the actor; only the instance's expiry, which only its accepted
+ * members may read, is told after membership.
+ * @returns The refusal, or null when the principal may write as it.
+ */
+function refusal(
+  standing: ActorStanding,
+  now: Temporal.Instant,
+): LocalWriteError | null {
+  if (!standing.local || standing.expires == null) return ACTOR_NOT_LOCAL;
+  if (standing.deleted != null) return ACTOR_DELETED;
+  // An instance's expiry is for its accepted members only, so membership is
+  // decided first.
+  if (standing.accepted == null) return NOT_INSTANCE_MEMBER;
+  if (!standing.accepted) return MEMBERSHIP_PENDING;
+  if (Temporal.Instant.compare(standing.expires, now) <= 0) {
+    return INSTANCE_EXPIRED;
+  }
+  return null;
+}
+
+/** What the locked rows of a principal's permission tell. */
+type LockedPermission = Pick<ActorStanding, "expires" | "accepted">;
+
+/**
+ * Locks `FOR SHARE` the rows that decide whether the principal may write as
+ * an actor whose row is already locked: the principal's membership of the
+ * actor's instance and the instance's local row.  A row replaced while the
+ * lock waited, deleted and inserted again under the same key, is skipped
+ * rather than locked, and a later statement would see the new row unlocked;
+ * the decision is therefore made from what this returns.
+ * @returns What the locked rows tell; a missing row tells nothing.
+ */
+async function lockPermission(
+  tx: Database | Transaction,
+  principal: WritePrincipal,
+  actorId: Uuid,
+): Promise<LockedPermission> {
+  const [instance] = await tx
+    .select({ expires: schema.localInstances.expires })
+    .from(schema.localInstances)
+    .innerJoin(
+      schema.instances,
+      eq(schema.instances.localId, schema.localInstances.id),
+    )
+    .innerJoin(schema.actors, eq(schema.actors.instanceId, schema.instances.id))
+    .where(eq(schema.actors.id, actorId))
+    .for("share", { of: schema.localInstances });
+  const [membership] = await tx
+    .select({ accepted: schema.instanceMembers.accepted })
+    .from(schema.instanceMembers)
+    .innerJoin(
+      schema.actors,
+      eq(schema.actors.instanceId, schema.instanceMembers.instanceId),
+    )
+    .where(
+      and(
+        eq(schema.actors.id, actorId),
+        eq(schema.instanceMembers.accountId, principal.accountId),
+      ),
+    )
+    .for("share", { of: schema.instanceMembers });
+  return {
+    expires: instance?.expires ?? null,
+    accepted: membership == null ? null : membership.accepted != null,
+  };
+}
 
 /**
  * Finds the local actor the principal may write as: a live local actor of an
  * unexpired local instance the principal is an accepted member of.  Inside a
- * transaction, the actor row is locked first, and permission is read by a
- * later statement, so that a membership revoked while this transaction waited
- * for the lock is seen.
+ * transaction, the actor row is locked first, and permission is read by
+ * later statements, so that a membership revoked while this transaction
+ * waited for the lock is seen.  The principal's membership and the
+ * instance's local row are then locked `FOR SHARE`, and permission is decided
+ * by the rows locked, so that a revocation or an expiry change waits until
+ * the transaction ends instead of landing before its save.
  * @returns The actor, or why the principal may not write as it.
  */
 export async function findWritingActor(
@@ -51,21 +155,28 @@ export async function findWritingActor(
   actorId: Uuid,
   lock: boolean,
 ): Promise<WritingActor | LocalWriteError> {
-  if (!validateUuid(actorId)) return actorNotFound;
+  if (!validateUuid(actorId)) return ACTOR_NOT_FOUND;
+  let locked: LockedPermission | undefined;
   if (lock) {
-    const [locked] = await db
+    const [actorRow] = await db
       .select({ id: schema.actors.id })
       .from(schema.actors)
       .where(eq(schema.actors.id, actorId))
       .for("update");
-    if (locked == null) return actorNotFound;
+    if (actorRow == null) return ACTOR_NOT_FOUND;
+    locked = await lockPermission(db, principal, actorId);
   }
-  const [actor] = await db
+  const [row] = await db
     .select({
       id: schema.actors.id,
       iri: schema.resources.iri,
       instanceId: schema.instances.id,
       host: schema.instances.host,
+      localId: schema.actors.localId,
+      deleted: schema.actors.deleted,
+      expires: schema.localInstances.expires,
+      membership: schema.instanceMembers.accountId,
+      accepted: schema.instanceMembers.accepted,
     })
     .from(schema.actors)
     .innerJoin(schema.resources, eq(schema.resources.id, schema.actors.id))
@@ -73,26 +184,33 @@ export async function findWritingActor(
       schema.instances,
       eq(schema.actors.instanceId, schema.instances.id),
     )
-    .innerJoin(
+    .leftJoin(
       schema.localInstances,
       eq(schema.instances.localId, schema.localInstances.id),
     )
-    .innerJoin(
+    .leftJoin(
       schema.instanceMembers,
-      eq(schema.instanceMembers.instanceId, schema.instances.id),
-    )
-    .where(
       and(
-        eq(schema.actors.id, actorId),
-        isNotNull(schema.actors.localId),
-        isNull(schema.actors.deleted),
-        gt(schema.localInstances.expires, Temporal.Now.instant()),
+        eq(schema.instanceMembers.instanceId, schema.instances.id),
         eq(schema.instanceMembers.accountId, principal.accountId),
-        isNotNull(schema.instanceMembers.accepted),
       ),
     )
+    .where(eq(schema.actors.id, actorId))
     .limit(1);
-  if (actor == null) return actorNotFound;
+  if (row == null) return ACTOR_NOT_FOUND;
+  const actor: ActorStanding = {
+    id: row.id,
+    iri: row.iri,
+    instanceId: row.instanceId,
+    host: row.host,
+    local: row.localId != null,
+    deleted: row.deleted,
+    expires: row.expires,
+    accepted: row.membership == null ? null : row.accepted != null,
+    ...locked,
+  };
+  const refused = refusal(actor, Temporal.Now.instant());
+  if (refused != null) return refused;
   // Stored authorities can outlive the runtime that accepted them.
   const origin = `${rootOrigin.protocol}//${actor.host}`;
   if (!URL.canParse(origin)) {

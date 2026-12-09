@@ -14,6 +14,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import { generatePreviewKey } from "@drfed/federation/local-write";
 import { canonicalHostname } from "@drfed/federation/origin";
 import type { Database } from "@drfed/models";
 import type { Federation } from "@fedify/fedify";
@@ -90,6 +91,8 @@ export function createYogaServer(
   rawOptions: YogaServerOptions,
 ): YogaServerInstance<ServerContext, UserContext> {
   const options = fillOptions(rawOptions);
+  let previewKey: Promise<CryptoKey> | undefined;
+  const loadPreviewKey = () => (previewKey ??= generatePreviewKey());
   return createYoga({
     cors: false,
     async context(ctx) {
@@ -97,6 +100,7 @@ export function createYogaServer(
         const anonymous = {
           db,
           federation,
+          previewKey: loadPreviewKey,
           request: ctx.request,
           ...options,
           operationSignal:
@@ -138,7 +142,7 @@ function mockTransport() {
 
 const fillOptions = (
   opt: YogaServerOptions,
-): Omit<ServerContext, "db" | "request" | "federation"> => {
+): Omit<ServerContext, "db" | "request" | "federation" | "previewKey"> => {
   const loginOrigins = new Set<string>();
 
   for (const loginOrigin of opt.loginOrigins) {

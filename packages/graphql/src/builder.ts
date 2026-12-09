@@ -86,6 +86,16 @@ export interface ServerContext {
    * The federation instance.
    */
   readonly federation: Federation<unknown>;
+
+  /**
+   * Loads the HMAC-SHA256 key that signs local write preview tokens.  The key
+   * is never sent anywhere: the server signs a preview's token and verifies
+   * it on commit, so a restart makes outstanding previews stale.
+   * `createYogaServer()` makes one per server on first use.  A context built
+   * without it, such as one passed to `execute()` with the exported schema,
+   * shares one key made once per process.
+   */
+  readonly previewKey?: (() => Promise<CryptoKey>) | undefined;
 }
 
 /**

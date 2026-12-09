@@ -113,12 +113,27 @@ To be released.
     delivery evidence, the deliveries an instance sent an activity in, and
     `LocalInstance.searchObjects`. Search takes a cutoff and returns the
     exact revisions that matched. [[#139], [#191]]
+ -  Added `previewLocalCreate` and `commitLocalCreate` to save new local
+    resources without sending them: an object alone, an activity, or an
+    activity with new nested objects or activities, each declared with its
+    path and kind rather than inferred from `type`. A preview writes nothing
+    and returns the documents a commit with its token saves, `bto` and `bcc`
+    included, read by meaning as `DocumentNode`s, along with every change the
+    server makes and validator warnings. A commit with the same input saves
+    them all or nothing and returns their `Resource` and `ResourceRevision`;
+    it never adds an outbox item nor schedules delivery. A token expires after
+    an hour or when the server restarts. Both return a `LocalWriteFailure`
+    whose `code` tells apart malformed input, invalid documents, unavailable
+    sources, stale previews, and why the viewer may not write as the actor.
+    [[#194], [#206] by ChanHaeng Lee\]
  -  Fixed `Resource.detail` to return `null` without a field error when the
     resource has no corresponding detail record.
     [[#150], [#164] by Hong Minhee\]
 
 [#154]: https://github.com/fedify-dev/drfed/issues/154
 [#182]: https://github.com/fedify-dev/drfed/pull/182
+[#194]: https://github.com/fedify-dev/drfed/issues/194
+[#206]: https://github.com/fedify-dev/drfed/pull/206
 
 ### JavaScript/TypeScript APIs
 
@@ -151,6 +166,14 @@ To be released.
     `@drfed/models/resource` also accept addressing occurrences with their
     source positions.
     [[#152], [#173] by Hong Minhee\]
+ -  A refusal of `previewLocalWrite()` and `commitLocalWrite()` to write as
+    an actor names its cause: `actor_not_found`, `actor_not_local`,
+    `actor_deleted`, `not_instance_member`, `membership_pending`, or
+    `instance_expired`.
+    [[#194], [#206] by ChanHaeng Lee\]
+ -  Added `generatePreviewKey()` to `@drfed/federation/local-write` to make
+    the preview key of `LocalWriteEnvironment`.
+    [[#194], [#206] by ChanHaeng Lee\]
  -  Added `@drfed/models/expansion`, whose `expandDocument()` expands a
     document with the JSON-LD processor Fedify uses, reading only preloaded
     and given contexts, and reports the terms it dropped or kept as blank node
@@ -253,10 +276,24 @@ To be released.
     and `create` and `edit` requests accept `sources` to declare the revision
     an embedded document was loaded from.  Declaring sources requires the
     `unreadableRevisions` option of `previewLocalWrite()` and
-    `commitLocalWrite()`, such as `unreadableRevisions()` of the new
+    `commitLocalWrite()`, such as `unreadableSources()` of the new
     `@drfed/graphql/readable`; a source that is missing or that the member
     may not read fails alike with `source_unavailable`.
     [[#154], [#182] by Chanhaeng Lee, Hyeonseo Kim\]
+ -  `commitLocalWrite()` in `@drfed/federation/local-write` checks declared
+    sources inside its transaction, after locking the acting actor, and
+    passes the transaction to the `unreadableRevisions` option; it also locks
+    the member's membership and the instance's local row `FOR SHARE` and
+    decides by the rows it locked.  `unreadableSources()` in
+    `@drfed/graphql/readable` makes that check by the account as stored and
+    locks the rows it decides by.  A membership revocation, an expiry or
+    `admin` change, a new revision of a source's resource, or a new decision
+    of what a delivery that opens a source carried that starts during a
+    commit now waits until the commit ends, instead of landing
+    between the check and the save.  A commit that PostgreSQL aborts to break
+    a deadlock fails with `concurrent_write`, a new `LocalWriteErrorType`,
+    instead of throwing.
+    [[#204], [#206] by ChanHaeng Lee\]
 
 [#151]: https://github.com/fedify-dev/drfed/issues/151
 [#152]: https://github.com/fedify-dev/drfed/issues/152
@@ -266,6 +303,7 @@ To be released.
 [#189]: https://github.com/fedify-dev/drfed/pull/189
 [#200]: https://github.com/fedify-dev/drfed/issues/200
 [#202]: https://github.com/fedify-dev/drfed/pull/202
+[#204]: https://github.com/fedify-dev/drfed/issues/204
 
 
 Version 0.1.0
