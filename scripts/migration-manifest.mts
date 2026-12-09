@@ -41,7 +41,7 @@ const migrationsFolder = fileURLToPath(
 const current = parseMigrationManifest(
   JSON.parse(await readFile(manifestPath, "utf8")),
 );
-// mise parses these flags and exposes them to the task through usage_* variables.
+// The flags come from mise, which exposes them to the task through usage_* variables.
 // oxlint-disable-next-line node/no-process-env
 const base = process.env.usage_base;
 if (base != null && base !== "") {
@@ -91,7 +91,9 @@ if (process.env.usage_append === "true") {
       };
     }),
   );
-  migrations.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  migrations.sort((left, right) =>
+    left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
+  );
   const next = parseMigrationManifest({ formatVersion: 1, migrations });
   assertMigrationManifestPrefix(current, next);
   await writeFile(manifestPath, `${JSON.stringify(next, null, 2)}\n`);

@@ -28,6 +28,8 @@ ARG BASE_IMAGE=node:26.12.1-trixie-slim@sha256:36793bcbb160a6a16cede1e62b93f84e2
 # the platform that runs them.  All the tarballs go in one call, so internal
 # dependencies resolve to them even before the version exists on npm.  The
 # tarballs stay in this stage; the final image copies only the installation.
+# The npm cache goes in the same instruction, so that the build cache does not
+# keep it in this stage's layer for every build.
 FROM ${BASE_IMAGE} AS install
 ARG DRFED_VERSION
 WORKDIR /opt/drfed
@@ -42,7 +44,8 @@ RUN test -n "$DRFED_VERSION" \
     "/tmp/drfed-packages/drfed-federation-$DRFED_VERSION.tgz" \
     "/tmp/drfed-packages/drfed-graphql-$DRFED_VERSION.tgz" \
     "/tmp/drfed-packages/drfed-web-$DRFED_VERSION.tgz" \
-    "/tmp/drfed-packages/drfed-drfed-$DRFED_VERSION.tgz"
+    "/tmp/drfed-packages/drfed-drfed-$DRFED_VERSION.tgz" \
+  && rm -rf /tmp/drfed-npm-cache
 
 FROM ${BASE_IMAGE}
 

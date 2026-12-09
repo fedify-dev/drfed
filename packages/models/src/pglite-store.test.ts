@@ -140,12 +140,7 @@ it(
     await withDirectory(async (directory) => {
       const dataPath = join(directory, "data");
       const store = await openPersistentPglite(dataPath);
-      let release: () => void = () => {
-        throw new Error("close gate missing");
-      };
-      const gate = new Promise<void>((resolve) => {
-        release = resolve;
-      });
+      const gate = Promise.withResolvers<void>();
       const originalClose = store.client.close.bind(store.client);
       try {
         await store.ready;
@@ -158,13 +153,13 @@ it(
         await symlink(dataPath, alias, "junction");
         await assert.rejects(openPersistentPglite(alias), failure("locked"));
         store.client.close = async () => {
-          await gate;
+          await gate.promise;
           await originalClose();
         };
         const closing = store.close();
         assert.equal(store.close(), closing);
         await assert.rejects(openPersistentPglite(dataPath), failure("locked"));
-        release();
+        gate.resolve();
         await closing;
         const reopened = await openPersistentPglite(alias);
         try {
@@ -178,7 +173,7 @@ it(
         }
         assert.equal((await readFile(join(dataPath, ".drfed.lock"))).length, 0);
       } finally {
-        release();
+        gate.resolve();
         await store.close();
       }
     });

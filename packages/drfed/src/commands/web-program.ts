@@ -142,7 +142,7 @@ export function resolveWebOptions(raw: RawWebOptions, cwd = process.cwd()) {
     );
   }
   const allowInsecureBackend = raw.allowInsecureBackend?.value ?? false;
-  const hostname = backendUrl.hostname;
+  const { hostname } = backendUrl;
   const loopback =
     hostname === "localhost" ||
     hostname.endsWith(".localhost") ||

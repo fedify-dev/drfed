@@ -68,7 +68,7 @@ export async function openDatabaseRuntime(
       "Using PGlite data directory {dataPath}.",
       { dataPath: store.dataPath },
     );
-    const client = store.client;
+    const { client } = store;
     const state =
       policy === "apply"
         ? await preparePgliteDatabase({
@@ -117,7 +117,7 @@ export async function openDatabaseRuntime(
         })
       : undefined;
   const client = owner.register(
-    // postgres.js supports host/port arrays at runtime, but Options narrows them.
+    // At runtime, postgres.js supports host/port arrays, but Options narrows them.
     postgres(connection.runtimeUrl, {
       host: [connection.host],
       database: connection.database,

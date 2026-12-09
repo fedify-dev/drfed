@@ -604,7 +604,7 @@ log_output = "server.log"
     const body = await response.json();
     assert.equal(body.errors, undefined, JSON.stringify(body));
     assert.ok(body.data.loginByEmail.challengeId);
-    challengeId = body.data.loginByEmail.challengeId;
+    ({ challengeId } = body.data.loginByEmail);
     const page = await requestInstalledWeb(address.port, "/about");
     if (web !== undefined && !web.combined) {
       assert.equal(page.status, 404);

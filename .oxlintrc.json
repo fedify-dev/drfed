@@ -85,6 +85,19 @@
       "rules": {
         "import/unambiguous": "off"
       }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.mts"],
+      "rules": {
+        "eslint/id-length": "off",
+        "promise/avoid-new": "off"
+      }
+    },
+    {
+      "files": ["packages/drfed/src/commands/**"],
+      "rules": {
+        "eslint/no-console": "off"
+      }
     }
   ],
   "categories": {
