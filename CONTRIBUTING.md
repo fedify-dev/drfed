@@ -67,6 +67,17 @@ already exists.
 
 [mise]: https://mise.jdx.dev/
 
+### Windows checkouts
+
+The repository's *.gitattributes* tells Git to check out text files with LF
+line endings.  Pulling this rule into an existing checkout can leave unchanged
+files with the CRLF endings written by `core.autocrlf=true`.  Formatting checks
+read the files on disk and can fail even when `git status` is clean.
+
+Run `git ls-files --eol` to check the line endings.  If affected files show
+`w/crlf`, create a fresh clone or a new Git worktree.  Keep the old checkout
+until you have transferred any local changes.
+
 
 Repository layout
 -----------------
