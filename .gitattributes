@@ -1,6 +1,6 @@
+# Keep text checkouts in LF so repository tools see the same bytes on every OS.
+* text=auto eol=lf
 # Preserve the raw SQL bytes used by immutable migration checksums on every OS.
 /packages/models/drizzle/**/migration.sql text eol=lf
-# POSIX container scripts must also be readable by ShellCheck on Windows.
-/docker/*.sh text eol=lf
 CHANGES.md merge=sacho
 changes.d/next merge=ours

@@ -36,6 +36,13 @@ import { promisify } from "node:util";
 
 import { packageOrder as names } from "./packages.mts";
 
+if (process.platform === "win32") {
+  // The release jobs run on Linux. These fixtures replace crane, npm, and gh
+  // with executable shebang scripts, which native Windows cannot spawn.
+  console.log("Skipping POSIX release fixtures on native Windows.");
+  process.exit(0);
+}
+
 function fixtureDependency(name: (typeof names)[number]) {
   if (name === "search-query") return undefined;
   return name === "models" ? "search-query" : "models";

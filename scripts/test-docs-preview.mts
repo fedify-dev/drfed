@@ -706,7 +706,15 @@ describe("verifyDist()", () => {
         const path = join(dist, name);
         if (kind === "file") await writeFile(path, "");
         else if (kind === "directory") await mkdir(path);
-        else await symlink(join(dist, "missing"), path);
+        else {
+          // A dangling junction still exercises the link check on Windows
+          // without requiring permission to create native symlinks.
+          await symlink(
+            join(dist, "missing"),
+            path,
+            process.platform === "win32" ? "junction" : "file",
+          );
+        }
         await assert.rejects(verifyDist(dist, cwd), new RegExp(name, "u"));
       }
     }
