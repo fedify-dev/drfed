@@ -72,6 +72,7 @@ const AS = "https://www.w3.org/ns/activitystreams";
 const ACTOR_IRI = `https://test-instance.drfed.org/users/${localActorId}`;
 const FEATURED_IRI = `${ACTOR_IRI}/featured`;
 const BLIND = "https://remote.example/users/blind";
+const EXTENSION = { ordered: [2, 1, 2], enabled: false, empty: null };
 const PRINCIPAL = { accountId: accountId as Uuid };
 const ACTIVITY: CreateRequest["resources"] = [{ path: [], kind: "activity" }];
 const CAROL = "https://remote.example/users/carol";
@@ -94,7 +95,7 @@ interface Writer {
     resources?: CreateRequest["resources"],
     sources?: readonly EmbeddedSource[],
   ): Promise<{ id: Uuid; iri: string }[]>;
-  /** Commits an edit or deletion. */
+  /** Commits a local write, including explicitly published activities. */
   change(request: LocalWriteRequest): Promise<readonly SavedResource[]>;
   /** Sends a query, anonymously unless `init` authenticates it. */
   query(
@@ -141,8 +142,8 @@ async function withWriter(
       const outcome = await commitLocalWrite(env, PRINCIPAL, request, {
         ...access,
         previewToken: preview.preview.token,
-        // Edits and deletions require a reservation; nothing is sent here.
-        ...(request.operation === "create"
+        // Saves do not require a reservation. Nothing is sent here.
+        ...(request.operation === "create" && !request.publish
           ? {}
           : { reserveDispatch: () => Promise.resolve() }),
       });
@@ -199,6 +200,190 @@ const edit = (
 
 const currentRoot = (selection: string): string =>
   `query($id: ID!) { node(id: $id) { ... on Resource { currentRevision { root { ${selection} } } } } }`;
+
+const revisionQuery = `query($id: ID!) {
+  node(id: $id) { ... on Resource {
+    iri kind
+    currentRevision {
+      kind document
+      root { type iri extensions { key value } }
+    }
+  } }
+}`;
+
+async function fetchResource(harness: TestHarness, iri: string) {
+  return await harness.federation.fetch(
+    new Request(iri, { headers: { accept: "application/activity+json" } }),
+    { contextData: undefined },
+  );
+}
+
+const activityDocument = (type: string) => ({
+  "@context": [AS, { test: "https://example.test/vocab#" }],
+  type,
+  to: [PUBLIC_IRI],
+  bto: [BLIND],
+  "test:extension": structuredClone(EXTENSION),
+});
+
+describe("Saved documents across GraphQL and ActivityPub", () => {
+  it("preserves nested values, references, and poll fields while redacting blind recipients", async () => {
+    await withWriter(async ({ auth, change, harness, query }) => {
+      const unresolved = "https://remote.example/resources/unresolved";
+      const choice = { type: "Note", name: "Monday" };
+      const addressed = { to: [PUBLIC_IRI], bcc: [BLIND] };
+      const cases: {
+        type: "Accept" | "Undo" | "Add" | "Arrive" | "Question";
+        fields: JsonObject;
+        publicFields?: JsonObject;
+      }[] = [
+        {
+          type: "Accept",
+          fields: {
+            object: { type: "Follow", object: unresolved, ...addressed },
+          },
+          publicFields: {
+            object: { type: "Follow", object: unresolved, to: [PUBLIC_IRI] },
+          },
+        },
+        {
+          type: "Undo",
+          fields: {
+            object: {
+              type: "Like",
+              object: unresolved,
+              "test:extension": EXTENSION,
+              ...addressed,
+            },
+          },
+          publicFields: {
+            object: {
+              type: "Like",
+              object: unresolved,
+              "test:extension": EXTENSION,
+              to: [PUBLIC_IRI],
+            },
+          },
+        },
+        {
+          type: "Add",
+          fields: {
+            object: unresolved,
+            target: { type: "OrderedCollection", id: FEATURED_IRI },
+          },
+        },
+        { type: "Arrive", fields: { location: unresolved } },
+        {
+          type: "Question",
+          fields: {
+            oneOf: [
+              { ...choice, ...addressed },
+              { type: "Note", name: "Friday" },
+            ],
+            closed: "2026-11-14T12:00:00Z",
+          },
+          publicFields: {
+            oneOf: [
+              { ...choice, to: [PUBLIC_IRI] },
+              { type: "Note", name: "Friday" },
+            ],
+            closed: "2026-11-14T12:00:00Z",
+          },
+        },
+      ];
+      for (const { type, fields, publicFields = fields } of cases) {
+        const { bto, ...base } = activityDocument(type);
+        const [activity] = await change({
+          operation: "create",
+          actorId: localActorId,
+          document: { ...base, ...fields, bto },
+          resources: ACTIVITY,
+          publish: true,
+        });
+        assert.ok(activity != null, type);
+        const stored = await head(harness.db, activity.id);
+        const published = (stored.document as JsonObject | null)?.published;
+        assert.equal(typeof published, "string", type);
+        const identity = {
+          id: activity.iri,
+          actor: ACTOR_IRI,
+          published,
+        };
+        const read = await query(
+          revisionQuery,
+          { id: globalId("Resource", activity.id) },
+          auth,
+        );
+        assert.equal(read.errors, undefined, type);
+        const actual = read.data?.node.currentRevision.document;
+        assert.deepEqual(
+          actual,
+          { ...base, ...fields, bto, ...identity },
+          type,
+        );
+        const structured = await query(
+          currentRoot(`
+            objects: relations(property: object) {
+              iri representation node {
+                type
+                relations(property: object) { iri representation }
+              }
+            }
+            targets: relations(property: target) { iri representation node { type } }
+            poll { mode closedTime choices { node { document } } }
+          `),
+          { id: globalId("Resource", activity.id) },
+          auth,
+        );
+        assert.equal(structured.errors, undefined, type);
+        const root = structured.data?.node.currentRevision.root;
+        assert.ok(root != null, type);
+        const { objects, targets, poll } = root;
+        if (type === "Accept" || type === "Undo") {
+          assert.deepEqual(objects, [
+            {
+              iri: null,
+              representation: "embedded",
+              node: {
+                type: `${AS}#${type === "Accept" ? "Follow" : "Like"}`,
+                relations: [{ iri: unresolved, representation: "reference" }],
+              },
+            },
+          ]);
+        } else if (type === "Add") {
+          assert.deepEqual(objects, [
+            { iri: unresolved, representation: "reference", node: null },
+          ]);
+          assert.deepEqual(targets, [
+            {
+              iri: FEATURED_IRI,
+              representation: "embedded",
+              node: { type: `${AS}#OrderedCollection` },
+            },
+          ]);
+        } else {
+          assert.deepEqual(objects, []);
+        }
+        if (type === "Question") {
+          assert.deepEqual(poll, {
+            mode: "exclusive",
+            closedTime: fields.closed,
+            choices: (fields.oneOf as JsonObject[]).map((document) => ({
+              node: { document },
+            })),
+          });
+        }
+        const response = await fetchResource(harness, activity.iri);
+        assert.equal(response.status, 200, type);
+        assert.deepEqual(
+          await response.json(),
+          { ...base, ...publicFields, ...identity },
+          type,
+        );
+      }
+    });
+  });
+});
 
 describe("DocumentNode.poll", () => {
   it("reads aliased Question choices and an explicit false closing value", async () => {
@@ -267,13 +452,16 @@ describe("DocumentNode.poll", () => {
     });
   });
 
-  it("reads saved Questions in Create and Update after the current poll changes", async () => {
-    await withWriter(async ({ auth, harness, save, change, query }) => {
+  it("reads and serves saved Questions in Create and Update after the current poll changes", async () => {
+    await withWriter(async ({ auth, harness, change, query }) => {
       const closed = "2026-11-14T21:00:00.123456789+09:00";
       const monday = { type: "Note", name: "Monday" };
       const friday = { type: "Note", name: "Friday" };
-      const [poll, creation] = await save(
-        {
+      const [poll, creation] = await change({
+        operation: "create",
+        actorId: localActorId,
+        document: {
+          "@context": AS,
           type: "Create",
           to: [PUBLIC_IRI],
           object: {
@@ -283,8 +471,9 @@ describe("DocumentNode.poll", () => {
             to: [PUBLIC_IRI],
           },
         },
-        [...ACTIVITY, { path: ["object"], kind: "object" }],
-      );
+        resources: [...ACTIVITY, { path: ["object"], kind: "object" }],
+        publish: true,
+      });
       assert.ok(poll != null && creation != null);
       const original = await head(harness.db, poll.id);
       const { oneOf: _, ...originalFields } = original.document as JsonObject;
@@ -367,6 +556,29 @@ describe("DocumentNode.poll", () => {
           }),
         },
       });
+      const createResponse = await fetchResource(harness, creation.iri);
+      assert.equal(createResponse.status, 200);
+      const createdPoll = (await createResponse.json()).object;
+      assert.equal(createdPoll.id, poll.iri);
+      assert.deepEqual(createdPoll.oneOf, monday);
+      assert.equal(createdPoll.closed, closed);
+      assert.equal(createdPoll.anyOf, undefined);
+
+      const updateResponse = await fetchResource(harness, update.iri);
+      assert.equal(updateResponse.status, 200);
+      const updatedPoll = (await updateResponse.json()).object;
+      assert.equal(updatedPoll.id, poll.iri);
+      assert.deepEqual(updatedPoll.anyOf, [friday]);
+      assert.equal(updatedPoll.closed, false);
+      assert.equal(updatedPoll.oneOf, undefined);
+
+      const currentResponse = await fetchResource(harness, poll.iri);
+      assert.equal(currentResponse.status, 200);
+      const currentPoll = await currentResponse.json();
+      assert.equal(currentPoll.id, poll.iri);
+      assert.equal(currentPoll.oneOf, undefined);
+      assert.equal(currentPoll.anyOf, undefined);
+      assert.equal(currentPoll.closed, undefined);
     });
   });
 });
@@ -437,27 +649,45 @@ describe("Resource.currentRevision", () => {
     });
   });
 
-  it("keeps an embedded version while the resource shows its edited one", async () => {
+  it("keeps the saved Create through a Note edit and deletion", async () => {
     await withWriter(async ({ harness, save, change, query }) => {
-      const [note, create] = await save(
-        {
+      const [note, create] = await change({
+        operation: "create",
+        actorId: localActorId,
+        document: {
+          "@context": AS,
           type: "Create",
           to: [PUBLIC_IRI],
           object: { type: "Note", content: "A", to: [PUBLIC_IRI] },
         },
-        [
-          { path: [], kind: "activity" },
-          { path: ["object"], kind: "object" },
-        ],
-      );
+        resources: [...ACTIVITY, { path: ["object"], kind: "object" }],
+        publish: true,
+      });
       assert.ok(note != null && create != null);
       const saved = await head(harness.db, note.id);
-      await change(
+      const initial = await fetchResource(harness, create.iri);
+      assert.equal(initial.status, 200);
+      const originalCreate = await initial.json();
+      assert.equal(originalCreate.object.content, "A");
+
+      for (const type of ["Update", "Delete"]) {
+        const [experiment] = await save({ type, object: note.iri }, ACTIVITY);
+        assert.ok(experiment != null);
+        const read = await query(revisionQuery, {
+          id: globalId("Resource", experiment.id),
+        });
+        assert.equal(read.errors, undefined);
+        assert.equal(read.data?.node.currentRevision.document.object, note.iri);
+        assert.equal((await head(harness.db, note.id)).id, saved.id);
+      }
+
+      const [, update] = await change(
         edit(note.id, saved.id, {
           ...(saved.document as JsonObject),
           content: "B",
         }),
       );
+      assert.ok(update != null);
       const body = await query(
         currentRoot(`relations(property: object) {
           representation iri
@@ -474,6 +704,57 @@ describe("Resource.currentRevision", () => {
       assert.equal(relation.node.document.content, "A");
       assert.equal(relation.resource.currentRevision.sequence, 2);
       assert.equal(relation.resource.currentRevision.document.content, "B");
+
+      const afterEdit = await fetchResource(harness, create.iri);
+      assert.equal(afterEdit.status, 200);
+      assert.deepEqual(await afterEdit.json(), originalCreate);
+      const response = await fetchResource(harness, update.iri);
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).object.content, "B");
+
+      const current = await head(harness.db, note.id);
+      const [deletion] = await change({
+        operation: "delete",
+        actorId: localActorId,
+        objectId: note.id,
+        expectedRevisionId: current.id,
+      });
+      assert.ok(deletion != null);
+      const tombstone = await fetchResource(harness, note.iri);
+      assert.equal(tombstone.status, 410);
+      assert.equal((await tombstone.json()).id, note.iri);
+      assert.equal((await fetchResource(harness, create.iri)).status, 404);
+      const deleteResponse = await fetchResource(harness, deletion.iri);
+      assert.equal(deleteResponse.status, 200);
+      const servedDelete = await deleteResponse.json();
+      assert.equal(servedDelete.type, "Delete");
+      assert.equal(servedDelete.object, note.iri);
+      const deleteRead = await query(revisionQuery, {
+        id: globalId("Resource", deletion.id),
+      });
+      assert.equal(deleteRead.errors, undefined);
+      assert.deepEqual(
+        deleteRead.data?.node.currentRevision.document,
+        servedDelete,
+      );
+
+      const history = await query(revisionQuery, {
+        id: globalId("Resource", create.id),
+      });
+      assert.equal(history.errors, undefined);
+      assert.deepEqual(
+        history.data?.node.currentRevision.document,
+        originalCreate,
+      );
+      const deleted = await query(revisionQuery, {
+        id: globalId("Resource", note.id),
+      });
+      assert.equal(deleted.errors, undefined);
+      assert.deepEqual(deleted.data?.node.currentRevision, {
+        kind: "whiteout",
+        document: null,
+        root: null,
+      });
     });
   });
 
@@ -2954,7 +3235,7 @@ describe("Access to revisions across workspaces", () => {
 
 describe("Access to revisions by their own evidence", () => {
   it("opens no earlier private revision by a later public one, nor tells of it by paging", async () => {
-    await withWriter(async ({ harness, query }) => {
+    await withWriter(async ({ auth, harness, query, save }) => {
       const { db } = harness;
       const workspaceB = await seedWorkspace(db);
       const memberB = await seedViewer(db, { memberOf: workspaceB });
@@ -2963,6 +3244,52 @@ describe("Access to revisions by their own evidence", () => {
       const hidden = await receive(db, iri, [CAROL], "private");
       await receipt(db, hidden.revisionId, workspaceB);
       await receive(db, iri, [PUBLIC_IRI], "public again");
+      const [like] = await save(
+        { type: "Like", object: iri, to: [PUBLIC_IRI] },
+        ACTIVITY,
+      );
+      assert.ok(like != null);
+      const reference = `query($like: ID!, $revision: ID!) {
+        direct: node(id: $revision) { ... on ResourceRevision { document } }
+        like: node(id: $like) { ... on Resource {
+          currentRevision { root { relations(property: object) {
+            iri
+            resource {
+              currentRevision { sequence }
+              revision(sequence: 2) { document }
+            }
+          } } }
+        } }
+      }`;
+      const variables = {
+        like: globalId("Resource", like.id),
+        revision: revisionId(hidden.revisionId),
+      };
+      const following = (old: { document: unknown } | null) => ({
+        currentRevision: {
+          root: {
+            relations: [
+              {
+                iri,
+                resource: { currentRevision: { sequence: 3 }, revision: old },
+              },
+            ],
+          },
+        },
+      });
+      for (const viewer of [undefined, auth]) {
+        assert.deepEqual(await query(reference, variables, viewer), {
+          data: { direct: null, like: following(null) },
+        });
+      }
+      const privateRead = await query(reference, variables, memberB.auth);
+      assert.equal(privateRead.errors, undefined);
+      assert.equal(privateRead.data?.direct.document.content, "private");
+      assert.deepEqual(
+        privateRead.data?.like,
+        following(privateRead.data?.direct),
+      );
+
       const read = `query($id: ID!, $first: Int, $after: String) {
         node(id: $id) { ... on Resource {
           currentRevision { sequence }
