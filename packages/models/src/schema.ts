@@ -762,8 +762,33 @@ export const activityDeliveries = pgTable(
     created: instant().notNull().default(currentTimestamp),
     /** Inbound, when DrFed answered; outbound, the latest status change. */
     completed: instant(),
+    /**
+     * The planned destination an outbound delivery carries out.  A
+     * destination's status is that of its latest delivery.
+     */
+    planDestinationId: uuid("plan_destination_id").$type<Uuid>(),
+    /** Outbound: when the delivery was handed to the message queue. */
+    enqueued: instant(),
   },
   (table) => [
+    foreignKey({
+      name: "activity_deliveries_plan_destination_fkey",
+      columns: [table.planDestinationId],
+      foreignColumns: [deliveryPlanDestinations.id],
+    }).onDelete("set null"),
+    check(
+      "activity_deliveries_plan_destination_check",
+      sql`${table.planDestinationId} IS NULL OR ${table.direction} = 'outbound'`,
+    ),
+    check(
+      "activity_deliveries_enqueued_check",
+      sql`${table.enqueued} IS NULL OR ${table.direction} = 'outbound'`,
+    ),
+    index("activity_delivery_destination_created_index").on(
+      table.planDestinationId,
+      desc(table.created),
+      desc(table.id),
+    ),
     check(
       "activity_deliveries_direction_status_check",
       sql`(${table.direction} = 'inbound' AND ${table.status} IN ('received', 'acknowledged', 'unverified', 'rejected')) OR (${table.direction} = 'outbound' AND ${table.status} IN ('queued', 'sent', 'failed', 'permanently_failed', 'abandoned'))`,
@@ -1193,6 +1218,295 @@ export const revisionReceipts = pgTable(
     index("revision_receipts_revision_index").on(t.revisionId),
   ],
 );
+
+export const deliveryPlanStatusEnum = pgEnum("delivery_plan_status", [
+  "pending",
+  "canceled",
+  "superseded",
+  "started",
+]);
+export type DeliveryPlanStatus =
+  (typeof deliveryPlanStatusEnum.enumValues)[number];
+
+/**
+ * Why a plan could not resolve a target.  `not_enumerable` is a collection
+ * that does not list its members, or lists some without an IRI.
+ */
+export const unresolvedTargetReasonEnum = pgEnum("unresolved_target_reason", [
+  "fetch_failed",
+  "access_denied",
+  "not_found",
+  "unsupported_type",
+  "no_inbox",
+  "limit_exceeded",
+  "not_enumerable",
+]);
+export type UnresolvedTargetReason =
+  (typeof unresolvedTargetReasonEnum.enumValues)[number];
+
+/**
+ * Who a saved activity would be delivered to, as one account was shown it.
+ * Everything under a plan is a snapshot that never changes afterwards.
+ */
+export const deliveryPlans = pgTable(
+  "delivery_plans",
+  {
+    id: uuid().$type<Uuid>().primaryKey(),
+    activityId: uuid("activity_id")
+      .$type<Uuid>()
+      .notNull()
+      .references(() => resources.id, { onDelete: "restrict" }),
+    /** The revision shown, which a send delivers whatever the current one. */
+    revisionId: uuid("revision_id").$type<Uuid>().notNull(),
+    /** The sending local actor. */
+    actorId: uuid("actor_id")
+      .$type<Uuid>()
+      .notNull()
+      .references(() => actors.id, { onDelete: "restrict" }),
+    // When implementing account deletion, check whether this reference should
+    // still refuse it, and add tests for it.
+    /** The only account that may confirm or cancel the plan. */
+    accountId: uuid("account_id")
+      .$type<Uuid>()
+      .notNull()
+      .references(() => accounts.id),
+    /** Tells an empty override from no override. */
+    overridden: boolean().notNull(),
+    includeFollowers: boolean("include_followers").notNull().default(false),
+    status: deliveryPlanStatusEnum().notNull().default("pending"),
+    created: instant().notNull().default(currentTimestamp),
+    updated: instant()
+      .notNull()
+      .default(currentTimestamp)
+      .$onUpdate(() => currentTimestamp),
+  },
+  (t) => [
+    unique("delivery_plans_dispatch_key").on(t.id, t.activityId, t.accountId),
+    foreignKey({
+      name: "delivery_plans_revision_fkey",
+      columns: [t.activityId, t.revisionId],
+      foreignColumns: [resourceRevisions.resourceId, resourceRevisions.id],
+    }).onDelete("restrict"),
+    uniqueIndex("delivery_plans_pending_key")
+      .on(t.activityId)
+      .where(sql`${t.status} = 'pending'`),
+    check(
+      "delivery_plans_override_check",
+      sql`${t.overridden} OR NOT ${t.includeFollowers}`,
+    ),
+    index("delivery_plans_activity_created_index").on(
+      t.activityId,
+      t.created,
+      t.id,
+    ),
+  ],
+);
+
+/** The actors and collections an override named. */
+export const deliveryPlanOverrides = pgTable(
+  "delivery_plan_overrides",
+  {
+    planId: uuid("plan_id")
+      .$type<Uuid>()
+      .notNull()
+      .references(() => deliveryPlans.id, { onDelete: "cascade" }),
+    resourceId: uuid("resource_id")
+      .$type<Uuid>()
+      .notNull()
+      .references(() => resources.id, { onDelete: "restrict" }),
+  },
+  (t) => [primaryKey({ columns: [t.planId, t.resourceId] })],
+);
+
+/** One inbox a plan delivers to. */
+export const deliveryPlanDestinations = pgTable(
+  "delivery_plan_destinations",
+  {
+    id: uuid().$type<Uuid>().primaryKey(),
+    planId: uuid("plan_id")
+      .$type<Uuid>()
+      .notNull()
+      .references(() => deliveryPlans.id, { onDelete: "cascade" }),
+    inboxUrl: text("inbox_url").notNull(),
+  },
+  (t) => [
+    unique("delivery_plan_destinations_inbox_key").on(t.planId, t.inboxUrl),
+    unique("delivery_plan_destinations_plan_id_key").on(t.planId, t.id),
+  ],
+);
+
+/** One actor a destination reaches. */
+export const deliveryPlanRecipients = pgTable(
+  "delivery_plan_recipients",
+  {
+    planId: uuid("plan_id").$type<Uuid>().notNull(),
+    destinationId: uuid("destination_id").$type<Uuid>().notNull(),
+    actorIri: text("actor_iri").notNull(),
+    addressedDirectly: boolean("addressed_directly").notNull(),
+    viaSharedInbox: boolean("via_shared_inbox").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.destinationId, t.actorIri] }),
+    unique("delivery_plan_recipients_actor_key").on(t.planId, t.actorIri),
+    foreignKey({
+      name: "delivery_plan_recipients_destination_fkey",
+      columns: [t.planId, t.destinationId],
+      foreignColumns: [
+        deliveryPlanDestinations.planId,
+        deliveryPlanDestinations.id,
+      ],
+    }).onDelete("cascade"),
+  ],
+);
+
+/** The named collections a recipient was reached through. */
+export const deliveryPlanRecipientCollections = pgTable(
+  "delivery_plan_recipient_collections",
+  {
+    destinationId: uuid("destination_id").$type<Uuid>().notNull(),
+    actorIri: text("actor_iri").notNull(),
+    collectionIri: text("collection_iri").notNull(),
+  },
+  (t) => [
+    primaryKey({
+      name: "delivery_plan_recipient_collections_pkey",
+      columns: [t.destinationId, t.actorIri, t.collectionIri],
+    }),
+    foreignKey({
+      name: "delivery_plan_recipient_collections_recipient_fkey",
+      columns: [t.destinationId, t.actorIri],
+      foreignColumns: [
+        deliveryPlanRecipients.destinationId,
+        deliveryPlanRecipients.actorIri,
+      ],
+    }).onDelete("cascade"),
+  ],
+);
+
+/** A named collection traversed to its end, empty or not. */
+export const deliveryPlanCollections = pgTable(
+  "delivery_plan_collections",
+  {
+    planId: uuid("plan_id")
+      .$type<Uuid>()
+      .notNull()
+      .references(() => deliveryPlans.id, { onDelete: "cascade" }),
+    collectionIri: text("collection_iri").notNull(),
+    recipientCount: integer("recipient_count").notNull(),
+    /**
+     * The number of distinct item IRIs read from the collection's own `items`
+     * and pages, counted before the sender and the Public collection are
+     * dropped and before nested collections are expanded.  Items that failed
+     * to resolve still count.  For a local collection, the number of stored
+     * items read.
+     */
+    itemCount: integer("item_count").notNull(),
+    /**
+     * The `totalItems` the collection document declared.  Null when it
+     * declared none or declared a value that is not a count from 0 to
+     * 2147483647, for a local collection, and when the target is a
+     * `CollectionPage`, whose `totalItems` describes the collection it is
+     * part of.  It can differ from `itemCount` in either direction, as with
+     * a cached counter or filtered or hidden members.
+     */
+    declaredTotalItems: integer("declared_total_items"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.planId, t.collectionIri] }),
+    check(
+      "delivery_plan_collections_count_check",
+      sql`${t.recipientCount} >= 0`,
+    ),
+    check(
+      "delivery_plan_collections_item_count_check",
+      sql`${t.itemCount} >= 0`,
+    ),
+    check(
+      "delivery_plan_collections_declared_total_items_check",
+      sql`${t.declaredTotalItems} IS NULL OR ${t.declaredTotalItems} >= 0`,
+    ),
+  ],
+);
+
+/** A target a plan could not resolve. */
+export const deliveryPlanUnresolvedTargets = pgTable(
+  "delivery_plan_unresolved_targets",
+  {
+    planId: uuid("plan_id")
+      .$type<Uuid>()
+      .notNull()
+      .references(() => deliveryPlans.id, { onDelete: "cascade" }),
+    iri: text().notNull(),
+    reason: unresolvedTargetReasonEnum().notNull(),
+    addressedDirectly: boolean("addressed_directly").notNull(),
+    viaCollectionIris: text("via_collection_iris")
+      .array()
+      .notNull()
+      .default(sql`'{}'`),
+    statusCode: integer("status_code"),
+    error: text(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.planId, t.iri] }),
+    check(
+      "delivery_plan_unresolved_targets_status_code_check",
+      sql`${t.statusCode} IS NULL OR ${t.statusCode} BETWEEN 100 AND 599`,
+    ),
+  ],
+);
+
+/**
+ * A confirmed plan, whose delivery is reserved.  It exists before any request
+ * is made.
+ */
+export const activityDispatches = pgTable(
+  "activity_dispatches",
+  {
+    id: uuid().$type<Uuid>().primaryKey(),
+    planId: uuid("plan_id").$type<Uuid>().notNull().unique(),
+    activityId: uuid("activity_id")
+      .$type<Uuid>()
+      .notNull()
+      .unique()
+      .references(() => resources.id, { onDelete: "restrict" }),
+    // When implementing account deletion, check whether this reference should
+    // still refuse it, and add tests for it.
+    accountId: uuid("account_id")
+      .$type<Uuid>()
+      .notNull()
+      .references(() => accounts.id),
+    idempotencyKey: uuid("idempotency_key").$type<Uuid>().notNull(),
+    proceededWithResolvedSubset: boolean(
+      "proceeded_with_resolved_subset",
+    ).notNull(),
+    created: instant().notNull().default(currentTimestamp),
+  },
+  (t) => [
+    unique("activity_dispatches_idempotency_key").on(
+      t.accountId,
+      t.idempotencyKey,
+    ),
+    foreignKey({
+      name: "activity_dispatches_plan_fkey",
+      columns: [t.planId, t.activityId, t.accountId],
+      foreignColumns: [
+        deliveryPlans.id,
+        deliveryPlans.activityId,
+        deliveryPlans.accountId,
+      ],
+    }).onDelete("restrict"),
+  ],
+);
+
+export type DeliveryPlan = typeof deliveryPlans.$inferSelect;
+export type DeliveryPlanDestination =
+  typeof deliveryPlanDestinations.$inferSelect;
+export type DeliveryPlanRecipient = typeof deliveryPlanRecipients.$inferSelect;
+export type DeliveryPlanCollection =
+  typeof deliveryPlanCollections.$inferSelect;
+export type DeliveryPlanUnresolvedTarget =
+  typeof deliveryPlanUnresolvedTargets.$inferSelect;
+export type ActivityDispatch = typeof activityDispatches.$inferSelect;
 
 export type ResourceRevision = typeof resourceRevisions.$inferSelect;
 export type NewResourceRevision = typeof resourceRevisions.$inferInsert;
