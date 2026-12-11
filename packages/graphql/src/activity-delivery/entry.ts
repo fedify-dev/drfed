@@ -143,7 +143,11 @@ function decodeUtf8(body: Uint8Array | null): string | null {
     return null;
   }
 }
-const access = (localId: Uuid | null) =>
+/**
+ * Who may read what an instance's deliveries hold.
+ * @returns The auth scopes, or false for a remote instance.
+ */
+export const deliveryAccess = (localId: Uuid | null) =>
   localId == null
     ? false
     : { $any: { admin: true as const, localInstanceMember: localId } };
@@ -182,7 +186,7 @@ builder.drizzleObject("activityDeliveryAttempts", {
 const ActivityDeliveryRef = builder.drizzleNode("activityDeliveries", {
   name: "ActivityDelivery",
   select: { with: { instance: { columns: { localId: true } } } },
-  authScopes: (delivery) => access(delivery.instance.localId),
+  authScopes: (delivery) => deliveryAccess(delivery.instance.localId),
   runScopesOnType: true,
   id: { column: (delivery) => delivery.id },
   fields: (t) => ({
@@ -350,6 +354,15 @@ const ActivityDeliveryRef = builder.drizzleNode("activityDeliveries", {
         "`status` last changed.  Null while an outbound delivery is " +
         "`queued`.",
     }),
+    enqueued: t.expose("enqueued", {
+      type: "DateTime",
+      nullable: true,
+      description:
+        "Outbound: when the delivery was handed to the message queue.  " +
+        "Null for a delivery sent without a queue, and for one recorded " +
+        "but not handed over yet, which `ActivityDispatch.deliveryCounts` " +
+        "counts as `reserved` while it is `queued`.",
+    }),
   }),
 });
 export const ActivityDelivery: DrFedObjectRef = ActivityDeliveryRef;
@@ -419,7 +432,7 @@ builder.drizzleObjectField("instances", "activityDeliveries", (t) =>
         ctx,
         instance,
       ),
-    authScopes: (instance) => access(instance.localId),
+    authScopes: (instance) => deliveryAccess(instance.localId),
   }),
 );
 // Rows are filtered before paging: an activity's deliveries span instances,
@@ -497,7 +510,7 @@ builder.drizzleObjectField("actors", "activityDeliveries", (t) =>
           actor,
         ),
       authScopes: (actor) =>
-        actor.localId == null ? false : access(actor.instance.localId),
+        actor.localId == null ? false : deliveryAccess(actor.instance.localId),
     },
     {},
     {

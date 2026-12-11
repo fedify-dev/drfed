@@ -22,6 +22,7 @@ import "./object.ts";
 import "./revision.ts";
 import "./local-write.ts";
 import "./activity-delivery/entry.ts";
+import "./activity-delivery/plan.ts";
 import "./key.ts";
 import builder from "./builder.ts";
 

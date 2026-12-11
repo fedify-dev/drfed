@@ -195,7 +195,10 @@ export async function withTestHarness<T>(
   rootOrigin: URL = new URL("https://drfed.org"),
   loginOrigins: ReadonlySet<string> = new Set(["https://drfed.test"]),
   emailFrom?: string,
-  federationOptions: Pick<FederationOptions<unknown>, "queue"> = {},
+  federationOptions: Pick<
+    FederationOptions<unknown>,
+    "queue" | "manuallyStartQueue"
+  > = {},
 ): Promise<Awaited<T>> {
   return await withTemporaryDatabase(async (db) => {
     const mailer = new MockTransport();
