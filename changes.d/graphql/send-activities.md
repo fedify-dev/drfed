@@ -1,6 +1,7 @@
 ---
 links:
   '#196': https://github.com/fedify-dev/drfed/issues/196
+  '#212': https://github.com/fedify-dev/drfed/pull/212
 ---
  -  Added `planActivityDelivery`, `sendActivity`, and
     `cancelActivityDeliveryPlan` to send a saved activity in two steps. A plan
@@ -19,4 +20,4 @@ links:
     with, on the activity and on what it embeds, spelled with full IRIs under
     Fedify's `@context`; a term no context defines and a type Fedify does not
     know are not sent. `ActivityDelivery.payload` holds the document that
-    was. [[#196]]
+    was. [[#196], [#212] by ChanHaeng Lee]
