@@ -50,6 +50,9 @@ To be released.
     `drfed-server` and `drfed-web` listen on `0.0.0.0` by default; any
     configured listen address still takes precedence.
     [[#135], [#167] by ChanHaeng Lee\]
+ -  The server now delivers through a message queue that retries failed
+    deliveries, kept in PostgreSQL when it is used, and resumes at startup the
+    sends a stopped server left unfinished. [[#196], [#212] by ChanHaeng Lee\]
 
 [#134]: https://github.com/fedify-dev/drfed/issues/134
 [#135]: https://github.com/fedify-dev/drfed/issues/135
@@ -65,6 +68,8 @@ To be released.
 [#184]: https://github.com/fedify-dev/drfed/pull/184
 [#185]: https://github.com/fedify-dev/drfed/pull/185
 [#191]: https://github.com/fedify-dev/drfed/pull/191
+[#196]: https://github.com/fedify-dev/drfed/issues/196
+[#212]: https://github.com/fedify-dev/drfed/pull/212
 
 ### CLIs
 
@@ -113,6 +118,24 @@ To be released.
     delivery evidence, the deliveries an instance sent an activity in, and
     `LocalInstance.searchObjects`. Search takes a cutoff and returns the
     exact revisions that matched. [[#139], [#191]]
+ -  Added `planActivityDelivery`, `sendActivity`, and
+    `cancelActivityDeliveryPlan` to send a saved activity in two steps. A plan
+    shows the destinations, their recipients, the collections traversed, and
+    what could not be resolved before anything is sent, and may override the
+    addressing without changing the document. Each traversed collection
+    shows its `itemCount`, the items it listed, beside its
+    `declaredTotalItems`, the `totalItems` it declared, so that a difference
+    between them is visible. Sending takes an
+    `idempotencyKey`, happens once per activity, and returns an
+    `ActivityDispatch` with the number of destinations by delivery status;
+    a delivery recorded but not yet handed to the queue counts as `reserved`,
+    and `ActivityDelivery.enqueued` tells when it was handed over.
+    An activity or a plan the viewer may not read fails as one that does not
+    exist. Extension properties are sent with the meaning they were saved
+    with, on the activity and on what it embeds, spelled with full IRIs under
+    Fedify's `@context`; a term no context defines and a type Fedify does not
+    know are not sent. `ActivityDelivery.payload` holds the document that
+    was. [[#196], [#212] by ChanHaeng Lee\]
  -  Added `previewLocalCreate` and `commitLocalCreate` to save new local
     resources without sending them: an object alone, an activity, or an
     activity with new nested objects or activities, each declared with its
@@ -137,6 +160,14 @@ To be released.
 
 ### JavaScript/TypeScript APIs
 
+ -  Added `@drfed/federation/delivery-plan` to plan, confirm, deliver, and
+    recover the delivery of a saved activity, and `@drfed/models/delivery-plan`
+    to store plans and dispatches. `planDelivery()` takes a `signal` that
+    cancels planning before anything is stored, and the collections a plan
+    traversed carry `itemCount`, the items listed, and `declaredTotalItems`,
+    the `totalItems` declared. `withExtensionProperties()` makes a parsed
+    activity carry the extension properties of its document when Fedify
+    serializes it. [[#196], [#212] by ChanHaeng Lee\]
  -  Added `@drfed/federation/local-write`, the common write operations for
     local resources. `previewLocalWrite()` shows every value the server adds,
     including new IRIs, timestamps, and generated activities, and returns a

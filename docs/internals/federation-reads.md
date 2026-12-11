@@ -49,7 +49,7 @@ is served from the document of its current revision:
     documents to include.
  -  The document must name its own resource in `id`.  Fedify does not parse
     it: the dispatchers hand Fedify a vocabulary object whose JSON-LD is the
-    document, so a document with values Fedify 2.4.3 cannot read, such as a
+    document, so a document with values Fedify 2.5 cannot read, such as a
     `Link` in `audience` or `object`, is served as saved too.
  -  A document the write path does not save, one the validator cannot read
     or one naming another resource, can only come from a change made outside

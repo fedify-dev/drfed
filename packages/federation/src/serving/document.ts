@@ -358,7 +358,7 @@ export function publicDocument(document: JsonObject): JsonObject | null {
  * Parses a document into a Fedify vocabulary object with the context's
  * loaders.  Fedify keeps the parsed JSON-LD and returns it as the object's
  * representation, so the object keeps the document's context and extension
- * properties.  Fedify 2.4.3 cannot parse every document the validator
+ * properties.  Fedify 2.5 cannot parse every document the validator
  * accepts, such as one with a `Link` in `audience` or `object`; federation
  * reads serve those without parsing them.  Nothing is dereferenced.  An object derived from
  * the result, as by `clone()`, loses that representation and is serialized

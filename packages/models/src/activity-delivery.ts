@@ -40,7 +40,12 @@ import { type Uuid, uuidV7 } from "./uuid.ts";
 /** The marks of what a delivery carried are the model's to decide. */
 type DeliveryEntry = Omit<
   NewActivityDelivery,
-  "id" | "direction" | "status" | "carriedSnapshot" | "carriedObjectSnapshot"
+  | "id"
+  | "direction"
+  | "status"
+  | "carriedSnapshot"
+  | "carriedObjectSnapshot"
+  | "enqueued"
 >;
 
 export interface AddressedActor {
@@ -57,7 +62,11 @@ export interface AddressedActor {
  */
 export type InboundDeliveryEntry = Omit<
   DeliveryEntry,
-  "body" | "verificationResult" | "recipientIris" | "activityId"
+  | "body"
+  | "verificationResult"
+  | "recipientIris"
+  | "activityId"
+  | "planDestinationId"
 > & {
   /**
    * Chosen in advance when something must name the delivery before it exists.
@@ -195,7 +204,7 @@ async function checkLocalActors(
 }
 
 async function insertDelivery(
-  db: Database,
+  db: Database | Transaction,
   delivery: NewActivityDelivery,
   links: readonly ActorRow[],
 ): Promise<ActivityDelivery> {
@@ -485,7 +494,7 @@ export async function recordFetchedObject(
  * @throws {Error} When the sender is not a local actor of the instance.
  */
 export async function recordOutbound(
-  db: Database,
+  db: Database | Transaction,
   entry: OutboundDeliveryEntry,
 ): Promise<ActivityDelivery> {
   return await insertDelivery(
