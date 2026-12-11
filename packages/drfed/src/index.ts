@@ -18,12 +18,18 @@ import { writeFile } from "node:fs/promises";
 import process from "node:process";
 
 import createFederation, { createInboundRecorder } from "@drfed/federation";
+import {
+  listWaitingDeliveries,
+  recoverDispatches,
+} from "@drfed/federation/delivery-plan";
 import { KeyGenerationQueue } from "@drfed/federation/task-queue";
 import { createYogaServer } from "@drfed/graphql";
 import type { Database } from "@drfed/models";
+import type { Uuid } from "@drfed/models/uuid";
 import { type WebRuntime, createWebRuntime } from "@drfed/web";
+import { InProcessMessageQueue } from "@fedify/fedify";
 import { PgliteKvStore } from "@fedify/pglite";
-import { PostgresKvStore } from "@fedify/postgres";
+import { PostgresKvStore, PostgresMessageQueue } from "@fedify/postgres";
 import {
   configure,
   dispose,
@@ -33,6 +39,7 @@ import {
 import { text } from "@optique/core/message";
 import { createLoggingConfig } from "@optique/logtape";
 import { printError, run } from "@optique/run";
+import type postgres from "postgres";
 import { serve } from "srvx";
 
 import metadata from "../package.json" with { type: "json" };
@@ -54,6 +61,36 @@ import {
   getIngressMetadata,
   warnAboutStrandedInstances,
 } from "./serving.ts";
+
+/**
+ * The table the outbox queue keeps its messages in, which recovery reads.  It
+ * is Fedify's default, so that the messages of an earlier start still wait.
+ */
+const OUTBOX_QUEUE_TABLE = "fedify_message_v2";
+
+/**
+ * The stores of a PostgreSQL deployment, whose outbox queue survives a
+ * restart.
+ * @returns The key-value store, the outbox queue, and a reader of the
+ *          deliveries whose message waits in the queue.
+ */
+function createPostgresStore(
+  client: ReturnType<typeof postgres>,
+  db: Database,
+) {
+  const outbox = new PostgresMessageQueue(client, {
+    tableName: OUTBOX_QUEUE_TABLE,
+  });
+  return {
+    kv: new PostgresKvStore(client),
+    outbox,
+    async waitingDeliveries(): Promise<ReadonlySet<Uuid>> {
+      // The queue creates its table when first used, which may be now.
+      await outbox.initialize();
+      return await listWaitingDeliveries(db, OUTBOX_QUEUE_TABLE);
+    },
+  };
+}
 
 async function runServer(configuration: ServerOptions) {
   const owner = new ResourceOwner();
@@ -128,33 +165,42 @@ async function runServer(configuration: ServerOptions) {
       createServerRuntime(configuration, owner, signal),
     );
     const { credentials, db } = options.drizzle;
-    const kv =
+    // PGlite has no message queue of its own, so its deliveries wait in the
+    // process and are recovered from the database after a restart.
+    const store =
       "driver" in credentials
-        ? new PgliteKvStore(credentials.client)
-        : new PostgresKvStore(credentials.client);
+        ? {
+            kv: new PgliteKvStore(credentials.client),
+            outbox: new InProcessMessageQueue(),
+            waitingDeliveries: (): Promise<ReadonlySet<Uuid>> =>
+              Promise.resolve(new Set<Uuid>()),
+          }
+        : createPostgresStore(credentials.client, db);
     const federation = await operations.run(() =>
       createFederation(db, {
-        kv,
-        queue: { task: new KeyGenerationQueue() },
+        kv: store.kv,
+        queue: { task: new KeyGenerationQueue(), outbox: store.outbox },
         taskQueueResolution: "strict",
         manuallyStartQueue: true,
         allowPrivateAddress: true,
       }),
     );
-    // The registry drains the worker before owned database cleanup.
-    void (async () => {
+    // The registry drains the workers before owned database cleanup.
+    const startWorker = async (queue: "task" | "outbox", name: string) => {
       try {
         await operations.run((signal) =>
-          federation.startQueue(undefined, { queue: "task", signal }),
+          federation.startQueue(undefined, { queue, signal }),
         );
       } catch {
         if (!operations.signal.aborted) {
           getLogger(["drfed", "server"]).error(
-            "Actor key worker stopped unexpectedly.",
+            "{worker} worker stopped unexpectedly.",
+            { worker: name },
           );
         }
       }
-    })();
+    };
+    void startWorker("task", "Actor key");
     const { emailFrom, mailer, rootOrigin, loginOrigins } = options;
     const yogaServer = createYogaServer(db, federation, {
       rootOrigin,
@@ -165,6 +211,16 @@ async function runServer(configuration: ServerOptions) {
       shutdownSignal: operations.signal,
     });
     await operations.run(() => warnAboutStrandedInstances(db, rootOrigin));
+    // Before serving and before the delivery worker starts, so that no send in
+    // progress is taken for one a stopped process left undone: no GraphQL
+    // request can confirm a plan yet, and the worker removes a message from
+    // the queue before it settles its delivery.
+    await operations.run(async () => {
+      await recoverDispatches(
+        { db, federation, rootOrigin },
+        { waitingDeliveries: await store.waitingDeliveries() },
+      );
+    });
     let web: WebRuntime | undefined;
     if (options.web) {
       const { publicOrigin } = options;
@@ -225,6 +281,10 @@ async function runServer(configuration: ServerOptions) {
     await operations.run(async () => {
       await ownedServer.serve();
     });
+    // Only once the socket is bound: deliveries to this server's own
+    // instances, and the key fetches remote inboxes make to verify them, need
+    // it.  A failed listen thus sends nothing.
+    void startWorker("outbox", "Delivery");
     if (options.publicOrigin !== undefined) {
       getLogger(["drfed", "server"]).info(
         "Web frontend is available at {origin}.",

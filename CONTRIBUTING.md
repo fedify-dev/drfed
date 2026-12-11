@@ -729,6 +729,13 @@ never delivers; publishing, editing, and deleting require a transactional
 dispatch reservation.  `createObject` keeps its behavior through
 `createLegacyObject()`.  See [local write internals].
 
+Sending a saved activity goes through *src/delivery-plan/*, exported as
+`@drfed/federation/delivery-plan`: a plan fixes who would receive it, a
+confirmation reserves its one dispatch, and delivery records one row per
+destination.  Startup calls `recoverDispatches()` with the deliveries
+`listWaitingDeliveries()` finds still queued, before serving and before the
+outbox worker starts.
+
 The `Create` listener stores what it accepts through *src/inbox-persist.ts*.
 An inbound delivery that was verified and answered with 2xx is linked to
 `activities` by the activity IRI it recorded, through `linkInboundActivity`,
