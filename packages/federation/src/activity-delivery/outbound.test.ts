@@ -317,6 +317,7 @@ it("settles a delivery Fedify returns from without making", async () => {
         assert.equal(delivery?.statusCode, null);
         assert.equal(delivery?.error, "Fedify made no delivery to the inbox.");
         assert.ok(delivery?.completed != null);
+        assert.equal(delivery?.enqueued, null);
         assert.deepEqual(delivery?.attempts, []);
       });
     });
@@ -334,5 +335,58 @@ it("leaves a delivery queued until the outbox worker attempts it", async () => {
     assert.equal(delivery?.status, "queued");
     assert.equal(delivery?.completed, null);
     assert.equal(delivery?.remoteActorIri, alice.id.href);
+  });
+});
+
+it("notes when a delivery is handed to the message queue, and only then", async () => {
+  await withTemporaryDatabase(async (db) => {
+    await seedLocalActor(db);
+    const { ctx } = await createDeliveringContext(db, {
+      queue: new InProcessMessageQueue(),
+    });
+    await deliverActivity(db, ctx, sender, alice, create("enqueued"));
+    const [delivery] = await findDeliveries(db);
+    assert.equal(delivery?.planDestinationId, null);
+    assert.equal(delivery?.status, "queued");
+    assert.ok(delivery != null && delivery.enqueued != null);
+    assert.ok(
+      Temporal.Instant.compare(delivery.enqueued, delivery.created) >= 0,
+    );
+  });
+  await withTemporaryDatabase(async (db) => {
+    await seedLocalActor(db);
+    const { ctx } = await createDeliveringContext(db);
+    const [delivery] = await withInbox([[202, ""]], async (inbox) => {
+      const recipient = { id: alice.id, inboxId: inbox };
+      await deliverActivity(db, ctx, sender, recipient, create("direct"));
+      return await findDeliveries(db);
+    });
+    assert.equal(delivery?.status, "sent");
+    assert.equal(delivery?.enqueued, null);
+  });
+});
+
+it("keeps a delivery handed to the message queue when its note cannot be written", async () => {
+  await withTemporaryDatabase(async (db) => {
+    await seedLocalActor(db);
+    const { ctx } = await createDeliveringContext(db, {
+      queue: new InProcessMessageQueue(),
+    });
+    // Only the note of the hand-over updates a delivery on this path.
+    const refusing = new Proxy(db, {
+      get(target, property) {
+        if (property === "update") {
+          return () => {
+            throw new Error("The update was refused.");
+          };
+        }
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    await deliverActivity(refusing, ctx, sender, alice, create("unnoted"));
+    const [delivery] = await findDeliveries(db);
+    assert.equal(delivery?.status, "queued");
+    assert.equal(delivery?.enqueued, null);
   });
 });
