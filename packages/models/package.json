@@ -94,6 +94,10 @@
       "types": "./dist/activity-delivery.d.mts",
       "default": "./dist/activity-delivery.mjs"
     },
+    "./delivery-plan": {
+      "types": "./dist/delivery-plan.d.mts",
+      "default": "./dist/delivery-plan.mjs"
+    },
     "./instance": {
       "types": "./dist/instance.d.mts",
       "default": "./dist/instance.mjs"
@@ -156,6 +160,7 @@
       "src/key.ts",
       "src/activity-delivery.ts",
       "src/instance.ts",
+      "src/delivery-plan.ts",
       "src/text.ts",
       "src/migration-manifest.ts",
       "src/migration-state.ts",
