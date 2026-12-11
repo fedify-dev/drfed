@@ -42,6 +42,7 @@ Exports
 | ------------------------------------- | ------------------------------------------------------------- |
 | `@drfed/federation`                   | `createFederation()` (default), `buildFederation()`           |
 | `@drfed/federation/activity-delivery` | Inbound recording, outbound delivery, and their observations  |
+| `@drfed/federation/delivery-plan`     | Planning, confirming, and delivering saved activities         |
 | `@drfed/federation/document`          | `interpretDocument()`, which reads saved documents by meaning |
 | `@drfed/federation/actor-key`         | `ensureActorKeyPairs()` for persisted actor signing keys      |
 | `@drfed/federation/task-queue`        | `KeyGenerationQueue` for background actor key generation      |
@@ -99,6 +100,25 @@ queue observations and storage, and the
 fields and access rules.
 
 [activity delivery internals]: https://drfed.org/internals/activity-deliveries
+
+
+Sending saved activities
+------------------------
+
+`planDelivery()` from `@drfed/federation/delivery-plan` resolves who a saved
+activity would reach, `confirmDeliveryPlan()` reserves its one dispatch, and
+`deliverDispatch()`, called once for that reservation, delivers it.  A
+recipient is delivered through its shared inbox only when the sent document
+names it, or the sender's followers collection that listed it, in `to`, `cc`,
+or `audience`, and through its own inbox otherwise.  The activity is sent
+with the extension properties of its document, which
+`withExtensionProperties()` writes back onto the parsed activity, since
+Fedify serializes only what its vocabulary knows; they arrive with the same
+meaning, spelled with full IRIs.  A process that stopped
+midway is resumed by
+`recoverDispatches()`, given the deliveries whose message still waits in the
+queue, as `listWaitingDeliveries()` reads them, before the outbox worker
+starts.  See [activity delivery internals].
 
 
 Received activities

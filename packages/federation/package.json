@@ -54,6 +54,10 @@
       "types": "./dist/object.d.mts",
       "default": "./dist/object.mjs"
     },
+    "./delivery-plan": {
+      "types": "./dist/delivery-plan.d.mts",
+      "default": "./dist/delivery-plan.mjs"
+    },
     "./document": {
       "types": "./dist/document.d.mts",
       "default": "./dist/document.mjs"
@@ -99,6 +103,7 @@
     "entry": [
       "src/index.ts",
       "src/activity-delivery.ts",
+      "src/delivery-plan.ts",
       "src/object.ts",
       "src/document.ts",
       "src/embedded.ts",

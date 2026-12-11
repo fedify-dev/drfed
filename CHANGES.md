@@ -137,6 +137,14 @@ To be released.
 
 ### JavaScript/TypeScript APIs
 
+ -  Added `@drfed/federation/delivery-plan` to plan, confirm, deliver, and
+    recover the delivery of a saved activity, and `@drfed/models/delivery-plan`
+    to store plans and dispatches. `planDelivery()` takes a `signal` that
+    cancels planning before anything is stored, and the collections a plan
+    traversed carry `itemCount`, the items listed, and `declaredTotalItems`,
+    the `totalItems` declared. `withExtensionProperties()` makes a parsed
+    activity carry the extension properties of its document when Fedify
+    serializes it. [[#196]]
  -  Added `@drfed/federation/local-write`, the common write operations for
     local resources. `previewLocalWrite()` shows every value the server adds,
     including new IRIs, timestamps, and generated activities, and returns a
@@ -301,6 +309,7 @@ To be released.
 [#173]: https://github.com/fedify-dev/drfed/pull/173
 [#186]: https://github.com/fedify-dev/drfed/issues/186
 [#189]: https://github.com/fedify-dev/drfed/pull/189
+[#196]: https://github.com/fedify-dev/drfed/issues/196
 [#200]: https://github.com/fedify-dev/drfed/issues/200
 [#202]: https://github.com/fedify-dev/drfed/pull/202
 [#204]: https://github.com/fedify-dev/drfed/issues/204
