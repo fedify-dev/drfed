@@ -38,16 +38,16 @@ permissions:
 catalog:
   "@electric-sql/pglite": ^0.5.3
   "@faker-js/faker": ^10.5.0
-  "@fedify/fedify": 2.4.3
-  "@fedify/postgres": 2.4.3
-  "@fedify/pglite": 2.4.3
-  "@fedify/vocab": 2.4.3
-  "@fedify/vocab-runtime": 2.4.3
+  "@fedify/fedify": 2.5.0-dev.2894
+  "@fedify/postgres": 2.5.0-dev.2894
+  "@fedify/pglite": 2.5.0-dev.2894
+  "@fedify/vocab": 2.5.0-dev.2894
+  "@fedify/vocab-runtime": 2.5.0-dev.2894
   "@logtape/drizzle-orm": ^2.2.2
-  "@logtape/file": 2.3.0-dev.840
-  "@logtape/graphql-yoga": 2.3.0-dev.840
-  "@logtape/logtape": 2.3.0-dev.840
-  "@logtape/testing-node": 2.3.0-dev.840
+  "@logtape/file": 2.4.2
+  "@logtape/graphql-yoga": 2.4.2
+  "@logtape/logtape": 2.4.2
+  "@logtape/testing-node": 2.4.2
   "@optique/config": 1.3.6
   "@optique/core": 1.3.6
   "@optique/env": 1.3.6
@@ -76,20 +76,20 @@ catalog:
   typescript: ^7.0.2
   uuid: ^14.0.1
 
+# @logtape/testing-node 2.4.2 accepts any 2.4 release of @logtape/testing, and
+# the newest one asks for a newer @logtape/logtape than Fedify pins.
+overrides:
+  "@logtape/testing": 2.4.2
+
 minimumReleaseAgeExclude:
-  - "@fedify/fedify@2.4.3"
-  - "@fedify/postgres@2.4.3"
-  - "@fedify/uri-template@2.4.3"
-  - "@fedify/vocab-runtime@2.4.3"
-  - "@fedify/vocab-tools@2.4.3"
-  - "@fedify/vocab@2.4.3"
-  - "@fedify/webfinger@2.4.3"
-  - "@fedify/pglite@2.4.3"
-  - "@logtape/file@2.3.0-dev.840"
-  - "@logtape/graphql-yoga@2.3.0-dev.840"
-  - "@logtape/logtape@2.3.0-dev.840"
-  - "@logtape/testing-node@2.3.0-dev.840"
-  - "@logtape/testing@2.3.0-dev.840"
+  - "@fedify/fedify@2.5.0-dev.2894"
+  - "@fedify/postgres@2.5.0-dev.2894"
+  - "@fedify/uri-template@2.5.0-dev.2894"
+  - "@fedify/vocab-runtime@2.5.0-dev.2894"
+  - "@fedify/vocab-tools@2.5.0-dev.2894"
+  - "@fedify/vocab@2.5.0-dev.2894"
+  - "@fedify/webfinger@2.5.0-dev.2894"
+  - "@fedify/pglite@2.5.0-dev.2894"
   - "@optique/config@1.3.5"
   - "@optique/core@1.3.5"
   - "@optique/env@1.3.5"

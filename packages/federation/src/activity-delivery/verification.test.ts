@@ -91,6 +91,7 @@ function report(
   },
 ): InboxRequestReport {
   return {
+    requestCancellation: { type: "not-aborted" },
     inbox: { kind: "shared", recipient: null },
     payload: { status: "parsed", value: null },
     activity: null,
