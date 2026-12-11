@@ -50,6 +50,9 @@ To be released.
     `drfed-server` and `drfed-web` listen on `0.0.0.0` by default; any
     configured listen address still takes precedence.
     [[#135], [#167] by ChanHaeng Lee\]
+ -  The server now delivers through a message queue that retries failed
+    deliveries, kept in PostgreSQL when it is used, and resumes at startup the
+    sends a stopped server left unfinished. [[#196]]
 
 [#134]: https://github.com/fedify-dev/drfed/issues/134
 [#135]: https://github.com/fedify-dev/drfed/issues/135
@@ -65,6 +68,7 @@ To be released.
 [#184]: https://github.com/fedify-dev/drfed/pull/184
 [#185]: https://github.com/fedify-dev/drfed/pull/185
 [#191]: https://github.com/fedify-dev/drfed/pull/191
+[#196]: https://github.com/fedify-dev/drfed/issues/196
 
 ### CLIs
 
@@ -151,7 +155,6 @@ To be released.
 [#154]: https://github.com/fedify-dev/drfed/issues/154
 [#182]: https://github.com/fedify-dev/drfed/pull/182
 [#194]: https://github.com/fedify-dev/drfed/issues/194
-[#196]: https://github.com/fedify-dev/drfed/issues/196
 [#206]: https://github.com/fedify-dev/drfed/pull/206
 
 ### JavaScript/TypeScript APIs
