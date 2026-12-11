@@ -33,6 +33,15 @@ const QUERY = `query($id: ID!) { node(id: $id) { ... on Resource {
     } }
   } }
   revisions(first: 50) { edges { node { sequence kind capture } } }
+  deliveryPlans { edges { node {
+    status destinations { totalCount } unresolvedTargets { totalCount }
+    resolvedCollections {
+      collectionIri recipientCount itemCount declaredTotalItems
+    }
+  } } }
+  dispatch { deliveryCounts {
+    reserved queued sent failed permanentlyFailed abandoned
+  } }
 } } }`;
 
 /** Who reads the seeded data, by a label for the report. */

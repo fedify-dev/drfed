@@ -19,6 +19,7 @@
 
 import type { JsonObject } from "@drfed/federation/local-write";
 import { type Database, schema } from "@drfed/models";
+import { insertDeliveryPlan } from "@drfed/models/delivery-plan";
 import { type Uuid, uuidV7 } from "@drfed/models/uuid";
 
 import type { CaseContext } from "../case.mts";
@@ -32,8 +33,16 @@ export const SERVER_ERROR = 500;
 /** How an outbound delivery ended. */
 export interface Outcome {
   readonly status: "sent" | "failed";
-  readonly statusCode: number;
+  /** Null when no request was made, as when the queue refused the message. */
+  readonly statusCode: number | null;
   readonly error?: string;
+}
+
+/** A delivery recorded for a message that never reached the queue. */
+export interface Unqueued {
+  readonly status: "queued";
+  readonly statusCode: null;
+  readonly error?: undefined;
 }
 
 /**
@@ -174,5 +183,92 @@ export async function recordRemoteDelivery(
     requestUrl: inboxUrl,
     payload: await payloadOf(db, create.id),
     completed: Temporal.Now.instant(),
+  });
+}
+
+/**
+ * Records the delivery of a dispatched plan's one destination, as no server
+ * here accepts one.
+ */
+export async function recordPlannedDelivery(
+  { db, alice, bob }: CaseContext,
+  planId: Uuid,
+  activity: { readonly id: Uuid; readonly iri: string },
+  outcome: Outcome | Unqueued,
+): Promise<void> {
+  const destination = await db.query.deliveryPlanDestinations.findFirst({
+    where: { planId },
+  });
+  if (destination == null) throw new Error(`No destination of ${planId}.`);
+  await db.insert(schema.activityDeliveries).values({
+    id: uuidV7(),
+    instanceId: alice.instanceId,
+    actorId: alice.actorId,
+    direction: "outbound",
+    status: outcome.status,
+    statusCode: outcome.statusCode,
+    error: outcome.error ?? null,
+    type: "Like",
+    types: ["Like"],
+    activityIri: activity.iri,
+    inboxUrl: destination.inboxUrl,
+    requestUrl: destination.inboxUrl,
+    payload: await payloadOf(db, activity.id),
+    recipientIris: [bob.actorIri],
+    planDestinationId: destination.id,
+    completed: outcome.status === "queued" ? null : Temporal.Now.instant(),
+  });
+}
+
+/** A remote collection as a plan read it. */
+export interface ReadCollection {
+  readonly iri: string;
+  /** The items it listed, which may include the sender. */
+  readonly items: readonly Workspace[];
+  /** The `totalItems` it declared, or null when it declared none. */
+  readonly declaredTotalItems: number | null;
+}
+
+/**
+ * Stores a pending plan of an activity of workspace A whose recipients are
+ * the items of a remote collection but the sender, as `planDelivery()` stores
+ * one after reading the collection.  No server here serves a remote
+ * collection, so the plan is stored directly.
+ */
+export async function recordCollectionPlan(
+  { db, alice }: CaseContext,
+  activityId: Uuid,
+  { iri, items, declaredTotalItems }: ReadCollection,
+): Promise<void> {
+  const recipients = items.filter(({ actorId }) => actorId !== alice.actorId);
+  const destinations = await Promise.all(
+    recipients.map(async (recipient) => ({
+      inboxUrl: await inboxOf(db, recipient),
+      recipients: [
+        {
+          actorIri: recipient.actorIri,
+          addressedDirectly: false,
+          viaSharedInbox: false,
+          collectionIris: [iri],
+        },
+      ],
+    })),
+  );
+  await insertDeliveryPlan(db, {
+    activityId,
+    revisionId: (await loadHead(db, activityId)).revisionId,
+    actorId: alice.actorId,
+    accountId: alice.member.accountId,
+    override: null,
+    destinations,
+    collections: [
+      {
+        collectionIri: iri,
+        recipientCount: recipients.length,
+        itemCount: items.length,
+        declaredTotalItems,
+      },
+    ],
+    unresolved: [],
   });
 }

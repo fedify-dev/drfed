@@ -110,7 +110,69 @@ function describe(node: Record<string, any> | null | undefined): string[] {
     `kind ${node.kind}; revisions [${revisions.join(", ")}]; current ${head}`,
   ];
   const root = current?.root as NodeView | null | undefined;
-  return root == null ? lines : [...lines, ...embeddedSources(root)];
+  return [
+    ...lines,
+    ...(root == null ? [] : embeddedSources(root)),
+    ...deliveries(node),
+  ];
+}
+
+interface ResolvedCollectionView {
+  readonly collectionIri: string;
+  readonly recipientCount: number;
+  readonly itemCount: number;
+  readonly declaredTotalItems: number | null;
+}
+
+/**
+ * Tells what a plan read of a collection, so that a declared `totalItems`
+ * that differs from the items listed shows.
+ * @returns The description.
+ */
+const describeCollection = ({
+  collectionIri,
+  recipientCount,
+  itemCount,
+  declaredTotalItems,
+}: ResolvedCollectionView): string =>
+  `${collectionIri} recipients ${recipientCount} items ${itemCount} declared ${declaredTotalItems ?? "none"}`;
+
+/**
+ * Tells the delivery plans and dispatch a viewer read of a resource.
+ * @returns Lines only for what there is.
+ */
+function deliveries(node: Record<string, any>): string[] {
+  const plans = (
+    node.deliveryPlans.edges as {
+      node: {
+        status: string;
+        destinations: { totalCount: number };
+        unresolvedTargets: { totalCount: number };
+        resolvedCollections: readonly ResolvedCollectionView[];
+      };
+    }[]
+  ).map(
+    ({
+      node: { status, destinations, unresolvedTargets, resolvedCollections },
+    }) => {
+      const collections =
+        resolvedCollections.length === 0
+          ? ""
+          : `, collections [${resolvedCollections.map(describeCollection).join("; ")}]`;
+      return `${status} (inboxes ${destinations.totalCount}, unresolved ${unresolvedTargets.totalCount}${collections})`;
+    },
+  );
+  const counts = Object.entries(
+    (node.dispatch?.deliveryCounts ?? {}) as Record<string, number>,
+  )
+    .filter(([, count]) => count > 0)
+    .map(([status, count]) => `${status} ${count}`);
+  return [
+    ...(plans.length === 0 ? [] : [`plans [${plans.join(", ")}]`]),
+    ...(node.dispatch == null
+      ? []
+      : [`dispatch [${counts.join(", ") || "no destinations"}]`]),
+  ];
 }
 
 /**
