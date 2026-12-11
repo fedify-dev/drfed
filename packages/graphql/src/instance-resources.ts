@@ -131,6 +131,31 @@ export async function resolveInstanceResourcesByIds(
     );
 }
 
+/**
+ * Finds the collections among the given IDs that are outside the scope of the
+ * instance's resource lists and detail reads.  IDs of anything but a
+ * collection are never among them.
+ * @returns The IDs of the collections that the scope leaves out.
+ */
+export async function collectionsOutsideInstance(
+  ctx: UserContext,
+  instanceId: Uuid,
+  ids: readonly Uuid[],
+): Promise<ReadonlySet<Uuid>> {
+  if (ids.length === 0) return new Set();
+  const rows = await ctx.db
+    .select({ id: resources.id })
+    .from(resources)
+    .where(
+      and(
+        inArray(resources.id, [...ids]),
+        eq(resources.kind, "collection"),
+        sql`not ${instanceResourceScope(ctx, instanceId)}`,
+      ),
+    );
+  return new Set(rows.map(({ id }) => id));
+}
+
 const cursorTime =
   /^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\d(?:\.\d{1,6})?Z$/u;
 

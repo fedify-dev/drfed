@@ -189,6 +189,39 @@ For shutdown integration when embedding Yoga, see
 [runtime ownership](#runtime-ownership).
 
 
+Sending activities
+------------------
+
+`planActivityDelivery` returns who a saved activity would be delivered to,
+without sending anything; a request cancelled before the plan is stored
+stores and supersedes nothing.  A recipient's destination is its shared inbox,
+with `viaSharedInbox`, only when the sent document names the recipient, or the
+sender's followers collection that listed it, in `to`, `cc`, or `audience`;
+otherwise it is the recipient's own inbox.  Each of its `resolvedCollections`
+shows `itemCount`, the items the collection listed, next to
+`declaredTotalItems`, the `totalItems` it declared, since the two may differ.
+`sendActivity` sends a `pending` plan once, taking an `idempotencyKey` that
+makes a retry safe and `proceedWithResolvedSubset` when the plan has unresolved
+targets, and `cancelActivityDeliveryPlan` cancels it.  A retry with the same
+key returns the dispatch and hands nothing over; what the first request did not
+hand over is handed over when the server next starts.  Failures are
+`ActivityDeliveryFailure`, whose `code` tells them apart.
+`ActivityDispatch.deliveryCounts` counts the destinations by the status of
+their latest delivery.  A destination whose latest delivery is `queued` with
+no `enqueued` time was recorded but never handed to the queue, so it counts as
+`reserved`, like one without a delivery.  `Resource.deliveryPlans` and
+`Resource.dispatch` read them back.  Only members of the sending actor's
+instance and site administrators read plans and dispatches, which hold blind
+recipients, and only the account that made a plan may send or cancel it.  A
+plan the viewer may not read fails as `plan_not_found`, like one that does not
+exist, and an activity whose current revision the viewer may not read fails as
+`activity_not_found`. An override takes stored actors the viewer may read and
+collections from the resource lists of the sending actor's instance; anything
+else fails as `override_target_unavailable`.  Sending checks again that the
+plan's author may send as its actor, even for a retry with the same
+`idempotencyKey`.
+
+
 Activity deliveries
 -------------------
 

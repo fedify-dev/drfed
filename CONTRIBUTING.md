@@ -765,6 +765,10 @@ When adding a new object or field, follow the existing `builder.drizzleNode()`
 and `t.drizzleField()` patterns.  Keep resolver database access through
 `ctx.db`.
 
+The database identifies rows by UUID, while GraphQL exposes Relay global IDs.
+Decode an ID argument and check its type name in the resolver, and expose the
+UUID as a `uuid` field.
+
 Name timestamp fields after the event, as in `created`, `updated`, and
 `deleted`.  Avoid the `At` suffix.  Use `Time` when the event name is already
 used by another field, as in `closedTime` alongside the Boolean `closed`.
@@ -772,6 +776,10 @@ used by another field, as in `closedTime` alongside the Boolean `closed`.
 The GraphQL types for activity deliveries live in
 *src/activity-delivery/entry.ts*.  Delivery contents are private to local
 instance members and administrators, including Relay node lookups.
+
+The GraphQL types and mutations for delivery plans and dispatches live in
+*src/activity-delivery/plan.ts*.  They hold blind recipients, so they are read
+by the rule of delivery contents, applied to the sending actor's instance.
 
 The GraphQL types for resource revisions live in *src/revision.ts*.  Each
 revision is read by evidence of its own, through `readableRevision()` in
