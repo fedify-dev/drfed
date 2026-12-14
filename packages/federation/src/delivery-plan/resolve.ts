@@ -67,6 +67,11 @@ const ITEM_KEYS = ["items", "orderedItems"] as const;
  * value is not a count at all.
  */
 const MAXIMUM_DECLARED_TOTAL_ITEMS = 2_147_483_647;
+/**
+ * The schemes of an inbox an activity can be delivered to.  ActivityPub
+ * delivers by an HTTP POST, and `http:` is kept for local development servers.
+ */
+const DELIVERABLE_PROTOCOLS: ReadonlySet<string> = new Set(["http:", "https:"]);
 
 interface Failure {
   readonly reason: UnresolvedTargetReason;
@@ -132,15 +137,22 @@ const unresolved = (failure: Failure): Lookup => ({
  * matches the inbox of the message Fedify makes, and two spellings of one
  * inbox are one destination.
  * @param value The URL as stored or fetched.
- * @returns The URL's canonical spelling, or null when it is missing or not a
- *          URL.
+ * @returns The URL's canonical spelling, or null when it is missing or not an
+ *          HTTP(S) URL.
  */
-const urlOf = (value: string | null | undefined): string | null =>
-  value == null ? null : (URL.parse(value)?.href ?? null);
+const inboxUrlOf = (value: string | null | undefined): string | null => {
+  const url = value == null ? null : URL.parse(value);
+  return url != null && DELIVERABLE_PROTOCOLS.has(url.protocol)
+    ? url.href
+    : null;
+};
 
 /**
- * Keeps both inboxes of an actor that are URLs, so that which one it is
- * delivered through can be chosen once every way it was reached is known.
+ * Keeps both inboxes of an actor that are HTTP(S) URLs, so that which one it
+ * is delivered through can be chosen once every way it was reached is known.
+ * ActivityPub requires an actor to have its own inbox and makes the shared one
+ * optional, so an actor without a usable inbox of its own is unresolved even
+ * when it declares a shared inbox.
  * @param actorIri The actor.
  * @param inboxUrl The actor's own inbox.
  * @param sharedInbox The actor's shared inbox.
@@ -151,27 +163,21 @@ const actorLookup = (
   inboxUrl: string | null | undefined,
   sharedInbox: string | null | undefined,
 ): Lookup => {
-  const own = urlOf(inboxUrl);
-  const shared = urlOf(sharedInbox);
-  if (own != null) {
-    return {
-      kind: "actor",
-      actorIri,
-      inboxes: { inboxUrl: own, sharedInboxUrl: shared },
-    };
+  const own = inboxUrlOf(inboxUrl);
+  if (own == null) {
+    return unresolved({
+      reason: "no_inbox",
+      error:
+        inboxUrl == null
+          ? "The actor declares no inbox."
+          : `The inbox ${inboxUrl} is not an HTTP(S) URL.`,
+    });
   }
-  if (shared != null) {
-    return {
-      kind: "actor",
-      actorIri,
-      inboxes: { inboxUrl: null, sharedInboxUrl: shared },
-    };
-  }
-  return unresolved(
-    inboxUrl == null
-      ? { reason: "no_inbox" }
-      : { reason: "no_inbox", error: `The inbox ${inboxUrl} is not a URL.` },
-  );
+  return {
+    kind: "actor",
+    actorIri,
+    inboxes: { inboxUrl: own, sharedInboxUrl: inboxUrlOf(sharedInbox) },
+  };
 };
 
 /**

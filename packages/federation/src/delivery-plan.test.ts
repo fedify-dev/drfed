@@ -1028,7 +1028,6 @@ describe("groupDestinations()", () => {
           inboxUrl: "https://a/alone/inbox",
           sharedInboxUrl: null,
         }),
-        route("https://a/odd", { inboxUrl: null, sharedInboxUrl: shared }),
       ],
       {
         visibleIris: new Set([
@@ -1061,7 +1060,6 @@ describe("groupDestinations()", () => {
           [
             ["https://a/named", true],
             ["https://a/follower", true],
-            ["https://a/odd", true],
           ],
         ],
         ["https://a/member/inbox", [["https://a/member", false]]],
@@ -1560,7 +1558,10 @@ describe("planDelivery()", () => {
           unresolved.map(({ iri, reason }) => [iri, reason]),
           [[`${base}/broken`, "no_inbox"]],
         );
-        assert.match(unresolved[0]!.error ?? "", /not a url.+not a URL/u);
+        assert.match(
+          unresolved[0]!.error ?? "",
+          /not a url.+not an HTTP\(S\) URL/u,
+        );
         assert.deepEqual(await planDestinations(env.db, id), [
           [`${base}/bob/inbox`, [`${base}/bob`]],
         ]);
@@ -2366,21 +2367,71 @@ describe("planDelivery() inbox choice", () => {
     });
   });
 
-  it("uses a shared inbox when the actor's own inbox is no URL", async () => {
-    await withRemote(DOCUMENTS, async ({ base }) => {
+  it("leaves an actor with only a shared inbox unresolved", async () => {
+    const documents: Documents = (base) => ({
+      "/shared-only": {
+        "@context": AS,
+        id: `${base}/shared-only`,
+        type: "Person",
+        endpoints: { sharedInbox: `${base}/shared` },
+      },
+    });
+    await withRemote(documents, async ({ base }) => {
       await withEnvironment(async (env) => {
         await storeActor(env.db, `${base}/odd`, "not a url", {
           endpoints: { sharedInbox: `${base}/shared` },
         });
-        const activityId = await saveActivity(env, [], {
-          bcc: [`${base}/odd`],
+        const targets = [`${base}/odd`, `${base}/shared-only`];
+        // Neither a visible nor a blind recipient falls back to the shared
+        // inbox.
+        for (const addressing of [{ to: targets }, { bcc: targets }]) {
+          const activityId = await saveActivity(env, [], addressing);
+          const { id } = await plan(env, activityId);
+
+          assert.deepEqual(await unresolvedTargets(env.db, id), [
+            [`${base}/odd`, "no_inbox"],
+            [`${base}/shared-only`, "no_inbox"],
+          ]);
+          assert.deepEqual(await inboxChoice(env.db, id), []);
+        }
+      });
+    });
+  });
+
+  it("delivers only to an HTTP(S) inbox", async () => {
+    await withRemote(DOCUMENTS, async ({ base }) => {
+      await withEnvironment(async (env) => {
+        await storeActor(env.db, `${base}/mailed`, `${base}/mailed/inbox`, {
+          endpoints: { sharedInbox: "mailto:shared@remote.example" },
         });
+        await storeActor(env.db, `${base}/mailbox`, "mailto:a@remote.example", {
+          endpoints: { sharedInbox: `${base}/shared` },
+        });
+        const activityId = await saveActivity(env, [
+          `${base}/mailed`,
+          `${base}/mailbox`,
+        ]);
         const { id } = await plan(env, activityId);
 
+        // A visible actor keeps its own inbox over a shared one that is no
+        // HTTP(S) URL.
         assert.deepEqual(await inboxChoice(env.db, id), [
-          [`${base}/shared`, [[`${base}/odd`, true]]],
+          [`${base}/mailed/inbox`, [[`${base}/mailed`, false]]],
         ]);
-        assert.deepEqual(await unresolvedTargets(env.db, id), []);
+        const unresolved =
+          await env.db.query.deliveryPlanUnresolvedTargets.findMany({
+            where: { planId: id },
+          });
+        assert.deepEqual(
+          unresolved.map(({ iri, reason, error }) => [iri, reason, error]),
+          [
+            [
+              `${base}/mailbox`,
+              "no_inbox",
+              "The inbox mailto:a@remote.example is not an HTTP(S) URL.",
+            ],
+          ],
+        );
       });
     });
   });

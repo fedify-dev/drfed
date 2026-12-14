@@ -95,12 +95,13 @@ export interface Target {
 }
 
 /**
- * The inboxes of an actor, in their canonical spellings: its own, and the
- * shared one it declares.  At least one of them is a URL.
+ * The inboxes of an actor, in their canonical spellings: its own, which
+ * ActivityPub requires of every actor, and the shared one it may declare.
  */
-export type ActorInboxes =
-  | { readonly inboxUrl: string; readonly sharedInboxUrl: string | null }
-  | { readonly inboxUrl: null; readonly sharedInboxUrl: string };
+export interface ActorInboxes {
+  readonly inboxUrl: string;
+  readonly sharedInboxUrl: string | null;
+}
 
 /**
  * What the delivered document shows a receiving server of its recipients.

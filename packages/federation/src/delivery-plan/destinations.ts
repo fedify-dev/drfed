@@ -78,23 +78,18 @@ export const isVisibleRecipient = (
  * Chooses the inbox an actor is delivered through.  A server that receives
  * at a shared inbox finds the recipients in the document alone, so the
  * shared inbox is used only for an actor the document shows, and the actor's
- * own inbox otherwise.  An actor whose own inbox is not a URL has only its
- * shared inbox.
+ * own inbox otherwise.
  * @param inboxes The actor's own and shared inboxes.
  * @param visible Whether the delivered document shows the actor.
  * @returns The inbox, and whether it is the shared one.
  */
 export const chooseInbox = (
-  inboxes: ActorInboxes,
+  { inboxUrl, sharedInboxUrl }: ActorInboxes,
   visible: boolean,
-): ChosenInbox => {
-  if (inboxes.inboxUrl == null) {
-    return { inboxUrl: inboxes.sharedInboxUrl, viaSharedInbox: true };
-  }
-  return visible && inboxes.sharedInboxUrl != null
-    ? { inboxUrl: inboxes.sharedInboxUrl, viaSharedInbox: true }
-    : { inboxUrl: inboxes.inboxUrl, viaSharedInbox: false };
-};
+): ChosenInbox =>
+  visible && sharedInboxUrl != null
+    ? { inboxUrl: sharedInboxUrl, viaSharedInbox: true }
+    : { inboxUrl, viaSharedInbox: false };
 
 /**
  * Groups recipients by the inbox they are delivered through, chosen once

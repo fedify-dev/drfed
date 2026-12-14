@@ -214,9 +214,12 @@ before sending, so an actor named only blindly, reached through any other
 collection, or named only by an override goes to its own inbox, where the
 inbox itself names the recipient.  An override never makes a recipient
 visible; only the document does.  An actor reached several ways uses the
-shared inbox if any way is visible, and an actor whose own inbox is not a URL
-keeps its shared inbox.  A stored local actor declares the shared inbox of its
-instance, as it does when served.
+shared inbox if any way is visible.  A stored local actor declares the shared
+inbox of its instance, as it does when served.  Only an HTTP(S) inbox is
+used, since an activity is delivered by an HTTP POST.  ActivityPub requires
+every actor to have its own inbox and makes the shared one optional, so an
+actor without an HTTP(S) inbox of its own is unresolved as `no_inbox` even
+when it declares a shared inbox.
 
 `confirmDeliveryPlan` checks the author, the permission, and the status of the
 plan, in that order, then adds the activity to the sender's outbox and

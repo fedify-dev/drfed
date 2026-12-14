@@ -223,8 +223,7 @@ builder.drizzleObject("deliveryPlanRecipients", {
         "when the actor declares one and the sent document names the " +
         "actor, or the sender's followers collection that listed it, in " +
         "`to`, `cc`, or `audience`, since a server receiving at a shared " +
-        "inbox finds the recipients there alone; or when the actor's own " +
-        "inbox is not a URL.",
+        "inbox finds the recipients there alone.",
     }),
     viaCollections: t.field({
       type: ["URL"],
