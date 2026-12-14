@@ -110,7 +110,7 @@ describe("Published Activity Vocabulary documents", () => {
         return await response.json();
       };
       const extension = { ordered: [2, 1, 2], enabled: false, empty: null };
-      const iris: string[] = [];
+      const publicDocuments: Record<string, unknown>[] = [];
       for (const typeIri of types) {
         const type = typeIri.slice(as.length + 1);
         const draft = {
@@ -201,7 +201,7 @@ describe("Published Activity Vocabulary documents", () => {
         const vocab = await parseVocab(ctx, served);
         assert.equal(vocabulary.getTypeId(vocab).href, typeIri);
         assert.deepEqual(await vocab.toJsonLd(ctx), expectedPublic, type);
-        iris.push(saved.iri);
+        publicDocuments.push(expectedPublic);
       }
       const outbox = `${actorIri}/outbox`;
       assert.equal((await fetchJson(outbox)).totalItems, types.length);
@@ -209,10 +209,9 @@ describe("Published Activity Vocabulary documents", () => {
       assert.equal(typeof first.next, "string");
       const last = await fetchJson(first.next);
       assert.equal(last.next, undefined);
-      const ids = (items: { id: string }[]) => items.map(({ id }) => id);
       assert.deepEqual(
-        [...ids(first.orderedItems), ...ids(last.orderedItems)],
-        iris.toReversed(),
+        [...first.orderedItems, ...last.orderedItems],
+        publicDocuments.toReversed(),
       );
     });
   });

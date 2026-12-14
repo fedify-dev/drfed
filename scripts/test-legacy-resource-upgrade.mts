@@ -45,6 +45,7 @@ for (const backend of revisionBackends) {
           const host = "legacy.example";
           const origin = `https://${host}`;
           const actorIri = `${origin}/users/${actorId}`;
+          const outboxIri = `${actorIri}/outbox`;
           const objectIri = `${actorIri}/${objectId}`;
           const activityIri = `${origin}/ap/creates/${activityId}`;
           const content = "<p>Saved before the upgrade.</p>";
@@ -73,7 +74,7 @@ for (const backend of revisionBackends) {
               activityId,
               activityIri,
               outboxId,
-              `${actorIri}/outbox`,
+              outboxIri,
             ],
           );
           await query(
@@ -140,6 +141,20 @@ for (const backend of revisionBackends) {
           assert.equal(servedCreate.type, "Create");
           assert.equal(servedCreate.object, objectIri);
           assert.equal(servedCreate.to, "as:Public");
+
+          const outboxResponse = await fetch(outboxIri);
+          assert.equal(outboxResponse.status, 200);
+          const outbox = await outboxResponse.json();
+          assert.equal(outbox.id, outboxIri);
+          assert.equal(outbox.totalItems, 1);
+          assert.equal(outbox.first, `${outboxIri}?cursor=`);
+
+          const pageResponse = await fetch(outbox.first);
+          assert.equal(pageResponse.status, 200);
+          const page = await pageResponse.json();
+          assert.equal(page.partOf, outboxIri);
+          assert.deepEqual(page.orderedItems, [servedCreate]);
+          assert.equal(page.next, undefined);
 
           const objectRevision = await loadCurrentResourceRevision(
             db,
