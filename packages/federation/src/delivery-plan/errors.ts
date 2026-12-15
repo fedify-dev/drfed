@@ -28,6 +28,9 @@ const MESSAGES = {
   invalid_request: "The request is malformed.",
   activity_not_found: "No readable stored activity has the ID.",
   override_target_unavailable: "An override target is not available.",
+  parameter_limit_exceeded:
+    "The override names more targets than the database driver can look up " +
+    "at once; planning stopped without storing a plan.",
   unsendable_document: "The activity's document cannot be sent.",
   plan_not_found: "No readable delivery plan has the ID.",
   not_plan_author: "Only the account that made the plan may use it.",

@@ -218,8 +218,10 @@ plan the viewer may not read fails as `plan_not_found`, like one that does not
 exist, and an activity whose current revision the viewer may not read fails as
 `activity_not_found`. An override takes stored actors the viewer may read and
 collections from the resource lists of the sending actor's instance; anything
-else fails as `override_target_unavailable`.  Sending checks again that the
-plan's author may send as its actor, even for a retry with the same
+else fails as `override_target_unavailable`.  An override that names more
+targets than the database driver can look up at once fails as
+`parameter_limit_exceeded`, and no plan is stored.  Sending checks again that
+the plan's author may send as its actor, even for a retry with the same
 `idempotencyKey`.
 
 

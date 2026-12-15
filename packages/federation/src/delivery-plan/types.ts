@@ -175,6 +175,7 @@ export type DeliveryPlanErrorCode =
   | "invalid_request"
   | "activity_not_found"
   | "override_target_unavailable"
+  | "parameter_limit_exceeded"
   | "unsendable_document"
   | "plan_not_found"
   | "not_plan_author"

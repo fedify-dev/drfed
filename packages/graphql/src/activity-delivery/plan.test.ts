@@ -551,6 +551,25 @@ describe("activity delivery plans", () => {
     });
   });
 
+  it("refuses an override past the database driver's parameter limit", async () => {
+    // One more than the PostgreSQL protocol carries in a query.
+    const TARGETS = 65_536;
+    await withClient(async ({ mutate, save, db }) => {
+      const activityId = await save([BOB]);
+      const failure = await mutate(PLAN, {
+        activityId,
+        destinationOverride: {
+          actorIds: Array.from({ length: TARGETS }, () =>
+            globalId("Actor", uuidV7()),
+          ),
+        },
+      });
+
+      assert.equal(failure.code, "parameter_limit_exceeded");
+      assert.equal(await db.$count(schema.deliveryPlans), 0);
+    });
+  });
+
   it("tells of an activity only those who may read it", async () => {
     await withClient(async ({ mutate, db }) => {
       const activityId = await receivePrivate(db);

@@ -2076,6 +2076,30 @@ describe("planDelivery()", () => {
     });
   });
 
+  it("refuses an override past the database driver's parameter limit", async () => {
+    // One more than the PostgreSQL protocol carries in a query.
+    const TARGETS = 65_536;
+    await withEnvironment(async (env) => {
+      const activityId = await saveActivity(env, []);
+      const outcome = await planDelivery(env, PRINCIPAL, {
+        activityId,
+        override: {
+          actorIds: Array.from({ length: TARGETS }, () => uuidV7()),
+          collectionIds: [],
+          includeFollowers: false,
+        },
+      });
+
+      assert.equal(codeOf(outcome), "parameter_limit_exceeded");
+      assert.equal(await env.db.$count(schema.deliveryPlans), 0);
+      // The refused query leaves the connection usable.
+      assert.equal(
+        codeOf(await planDelivery(env, PRINCIPAL, { activityId })),
+        "ok",
+      );
+    });
+  });
+
   it("reads override IDs in either letter case", async () => {
     await withRemote(DOCUMENTS, async ({ base }) => {
       await withEnvironment(async (env) => {

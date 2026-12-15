@@ -14,6 +14,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import { exceedsParameterLimit } from "@drfed/models/db";
 import {
   closeDeliveryPlan,
   findDeliveryPlan,
@@ -125,43 +126,76 @@ const lowercaseOverride = (override: Override): Override => ({
 });
 
 /**
+ * Looks up the resources of an override's IDs and asks which of them are
+ * unavailable.  Each query takes every ID as a parameter of its own.
+ * @returns The resources, and the lowercase IDs that are unavailable.
+ */
+async function findOverrideTargets(
+  env: DeliveryPlanEnvironment,
+  sender: WritingActor,
+  ids: readonly Uuid[],
+  options: PlanOptions,
+) {
+  const rows =
+    ids.length === 0
+      ? []
+      : await env.db.query.resources.findMany({
+          where: { id: { in: [...ids] } },
+        });
+  const unavailable = new Set(
+    [...((await options.unavailableTargets?.(ids, sender)) ?? [])].map(
+      lowercaseUuid,
+    ),
+  );
+  return { rows, unavailable };
+}
+
+/**
  * Reads what an override names, refusing an actor ID of anything but an
  * actor, a collection ID of anything but a collection, and what is not
  * available to the principal and the sender's instance.  An ID in both lists
  * is therefore refused.  The override's IDs must be in lowercase, as
  * {@link lowercaseOverride} spells them.
- * @returns The IRIs, or null when a target is unavailable.
+ * @returns The IRIs, or why the override was refused: a target is
+ *          unavailable, or the override names more targets than the
+ *          database driver can look up at once.
  */
 async function readOverride(
   env: DeliveryPlanEnvironment,
   sender: WritingActor,
   override: Override,
   options: PlanOptions,
-): Promise<OverrideTargets | null> {
+): Promise<OverrideTargets | DeliveryPlanError> {
   const expected = [
     ...override.actorIds.map((id) => [id, "actor"] as const),
     ...override.collectionIds.map((id) => [id, "collection"] as const),
   ];
   const ids = [...new Set(expected.map(([id]) => id))];
-  if (!ids.every((id) => validateUuid(id))) return null;
-  const rows =
-    ids.length === 0
-      ? []
-      : await env.db.query.resources.findMany({
-          where: { id: { in: ids } },
-        });
+  if (!ids.every((id) => validateUuid(id))) {
+    return planError("override_target_unavailable");
+  }
+  const found = await findOverrideTargets(env, sender, ids, options).catch(
+    (error: unknown) => {
+      // The driver refuses the query before it has any effect, and the
+      // connection stays usable for the failure to be returned.
+      if (!exceedsParameterLimit(error)) throw error;
+      logger.debug(
+        "The {count} override targets exceed the database driver's " +
+          "parameter limit: {error}",
+        { count: ids.length, error },
+      );
+      return null;
+    },
+  );
+  if (found == null) return planError("parameter_limit_exceeded");
+  const { rows, unavailable } = found;
   const kinds = new Map(
     rows.map(({ id, kind }) => [lowercaseUuid(id), kind] as const),
-  );
-  const unavailable = new Set(
-    [...((await options.unavailableTargets?.(ids, sender)) ?? [])].map(
-      lowercaseUuid,
-    ),
   );
   if (
     expected.some(([id, kind]) => kinds.get(id) !== kind || unavailable.has(id))
   ) {
-    return null;
+    return planError("override_target_unavailable");
   }
   return {
     iris: rows.map(({ iri }) => iri),
@@ -310,9 +344,7 @@ export async function planDelivery(
     requested == null
       ? null
       : await readOverride(env, sender, requested, options);
-  if (requested != null && override == null) {
-    return failed(planError("override_target_unavailable"));
-  }
+  if (override != null && "code" in override) return failed(override);
   const revision = (await loadResourceRevision(db, head.id))!;
   const followersIri = await findFollowersIri(db, sender.id);
   const targets =

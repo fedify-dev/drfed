@@ -22,6 +22,43 @@ import type {
 
 import { relations } from "./relations.ts";
 
+/** The code postgres.js refuses a query with too many parameters with. */
+const MAX_PARAMETERS_EXCEEDED = "MAX_PARAMETERS_EXCEEDED";
+
+/** PostgreSQL's SQLSTATE for a message that breaks the protocol. */
+const PROTOCOL_VIOLATION = "08P01";
+
+/** The PostgreSQL routine that binds the parameters of a query. */
+const BIND_ROUTINE = "exec_bind_message";
+
+/**
+ * Tells whether a query failed because it had more bind parameters than the
+ * database driver can send in one message.  postgres.js refuses to send such
+ * a query.  PGlite sends it with its parameter count wrapped, and PostgreSQL
+ * refuses to bind it as a protocol violation.  Either way the query has no
+ * effect and the connection stays usable.
+ * @param error The error the query failed with, or one it caused.
+ * @returns Whether it is.
+ */
+export function exceedsParameterLimit(error: unknown): boolean {
+  for (
+    let cause: unknown = error;
+    cause != null && typeof cause === "object";
+    cause = "cause" in cause ? cause.cause : undefined
+  ) {
+    if (!("code" in cause)) continue;
+    if (cause.code === MAX_PARAMETERS_EXCEEDED) return true;
+    if (
+      cause.code === PROTOCOL_VIOLATION &&
+      "routine" in cause &&
+      cause.routine === BIND_ROUTINE
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * A database instance.
  */

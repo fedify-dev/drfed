@@ -143,6 +143,11 @@ const FailureCode = builder.enumType("ActivityDeliveryFailureCode", {
         "A resource of the override is missing, not readable by the viewer, " +
         "or a collection that the sender's instance neither owns nor received.",
     },
+    parameter_limit_exceeded: {
+      description:
+        "The override names more targets than the database driver can look " +
+        "up at once, so planning stopped without storing a plan.",
+    },
     unsendable_document: {
       description: "The activity's document cannot be read as an activity.",
     },

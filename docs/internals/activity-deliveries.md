@@ -168,7 +168,11 @@ before anything leaves the server.
 override of actors, collections, and followers for that plan only.  The
 caller says which override targets are unavailable; GraphQL refuses a resource
 the viewer may not read and a collection outside the resource lists of the
-sender's instance.  Stored
+sender's instance.  The override's targets are looked up with one bind
+parameter each, so an override that names more targets than the database
+driver sends in one query fails as `parameter_limit_exceeded`, and planning
+stores nothing.  DrFed sets no limit of its own, so the driver's limit
+applies as it is.  Stored
 actors and local collections are read from the database, and the rest is
 fetched with the sender's key.  Nothing fetched is stored.  One plan makes at
 most 64 collection requests and looks at most at 1,000 actors; what is left is
