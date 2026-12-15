@@ -193,8 +193,9 @@ Sending activities
 ------------------
 
 `planActivityDelivery` returns who a saved activity would be delivered to,
-without sending anything; a request cancelled before the plan is stored
-stores and supersedes nothing.  A recipient's destination is its shared inbox,
+without sending anything.  A plan is stored even when its request is
+cancelled; only the server shutting down before then stores and supersedes
+nothing.  A recipient's destination is its shared inbox,
 with `viaSharedInbox`, only when the sent document names the recipient, or the
 sender's followers collection that listed it, in `to`, `cc`, or `audience`;
 otherwise it is the recipient's own inbox.  Each of its `resolvedCollections`

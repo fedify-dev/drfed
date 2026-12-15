@@ -60,14 +60,14 @@ export interface PlanOptions {
     ids: readonly Uuid[],
   ) => Promise<ReadonlySet<Uuid>>;
   /**
-   * Stops planning, as when the client that asked for it is gone.  An abort
-   * seen before the plan is written, up to the moment the transaction that
-   * stores it holds the activity's pending plan, makes `planDelivery()`
-   * reject with the signal's reason; then nothing is stored and no pending
-   * plan is superseded.  An abort after that point is the same as a lost
-   * response: the plan is stored.
+   * Stops planning, as when the server shuts down.  An abort seen before the
+   * plan is written, up to the moment the transaction that stores it holds
+   * the activity's pending plan, makes `planDelivery()` reject with the
+   * signal's reason; then nothing is stored and no pending plan is
+   * superseded.  An abort after that point is the same as a lost response:
+   * the plan is stored.
    */
-  readonly signal?: AbortSignal;
+  readonly signal?: AbortSignal | undefined;
 }
 
 /** Options of the operations on a stored plan: sending and cancelling it. */

@@ -47,6 +47,12 @@ export interface ServerContext {
   /** Combined request and runtime shutdown cancellation for active work. */
   readonly operationSignal?: AbortSignal | undefined;
 
+  /**
+   * Runtime shutdown cancellation alone, for work that a cancelled request
+   * does not stop.
+   */
+  readonly shutdownSignal?: AbortSignal | undefined;
+
   /** Optional runtime owner for work that survives HTTP cancellation. */
   readonly trackOperation?: OperationTracker | undefined;
 

@@ -697,8 +697,9 @@ builder.mutationFields((t) => ({
     description:
       "Resolves who a saved activity would be delivered to, fetching remote " +
       "actors and collections.  Sends nothing.  Supersedes the activity's " +
-      "pending plan, unless the request is cancelled before the plan is " +
-      "stored or the viewer may no longer send as the actor when it is.",
+      "pending plan, unless the viewer may no longer send as the actor " +
+      "when it is stored.  A cancelled request does not stop planning; " +
+      "only the server shutting down does, before the plan is stored.",
     authScopes: { authenticated: true },
     args: { input: t.arg({ type: PlanInput, required: true }) },
     resolve: async (_, { input }, ctx) => {
@@ -742,7 +743,7 @@ builder.mutationFields((t) => ({
           unavailableTargets: (ids, sender) =>
             unavailableTargets(ctx, sender.instanceId, ids),
           unreadableRevisions: (ids) => unreadableRevisions(ctx, ids),
-          signal: ctx.operationSignal ?? ctx.request.signal,
+          signal: ctx.shutdownSignal,
         },
       );
       return outcome.ok ? await planNode(ctx, outcome.plan.id) : outcome.error;

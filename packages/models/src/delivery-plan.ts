@@ -243,7 +243,7 @@ export async function insertDeliveryPlan<Refusal = never>(
         ),
       )
       .for("update");
-    // A request may be aborted while it waits for the locks above.
+    // The signal may abort while this waits for the locks above.
     signal?.throwIfAborted();
     const dispatch = await findDispatchByActivity(tx, entry.activityId);
     if (dispatch != null) return { dispatch };

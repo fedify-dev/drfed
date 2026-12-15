@@ -201,8 +201,10 @@ read.  When the `signal` the caller passes aborts before the plan is written,
 up to the moment that transaction holds the pending plan, `planDelivery`
 rejects with its reason and stores and supersedes nothing; an abort after
 that is the same as a lost response.  GraphQL passes the signal of the
-operation, which aborts when the request is cancelled or the server shuts
-down.
+server's shutdown alone, so a plan whose request is cancelled, as when its
+client goes away, is still made and stored.  Such a plan supersedes one a
+retry stored before it, and sending the retry's plan then fails as
+`plan_superseded`.
 
 Each recipient is delivered through its shared inbox only when it declares
 one and the delivered document shows the receiving server that it is a

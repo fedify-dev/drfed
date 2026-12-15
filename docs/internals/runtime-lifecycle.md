@@ -37,7 +37,8 @@ GraphQL operations
 `createYogaServer()` accepts `shutdownSignal` and an optional `trackOperation`
 callback. The signal combines runtime shutdown with each request's cancellation
 signal and reaches Upyo's send options. A provider may ignore cancellation and
-continue after the HTTP response ends.
+continue after the HTTP response ends. Planning an activity's delivery takes
+runtime shutdown alone, so a cancelled request does not stop it.
 
 If the runtime closes database or mail resources on shutdown, supply a
 `trackOperation` callback that registers and returns each operation's completion

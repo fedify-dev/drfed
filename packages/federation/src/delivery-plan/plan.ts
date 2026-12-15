@@ -216,7 +216,7 @@ const readPlannableHead = async (
  * transaction that stores it, the principal's permission to send as the
  * actor is checked again with its rows locked, since resolving may take long
  * enough for it to be revoked, and the signal is checked once the activity's
- * pending plan is locked, since the request may be aborted while it waits.
+ * pending plan is locked, since the signal may abort while it waits.
  * @param env The environment.
  * @param principal Who plans it.
  * @param entry The plan and everything under it.

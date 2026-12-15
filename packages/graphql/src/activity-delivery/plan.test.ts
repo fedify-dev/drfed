@@ -19,6 +19,7 @@
 
 import assert from "node:assert/strict";
 
+import type { OperationTracker } from "@drfed/graphql";
 import { type Database, schema } from "@drfed/models";
 import { PUBLIC_IRI, ensureResource } from "@drfed/models/resource";
 import { appendResourceRevision } from "@drfed/models/resource-revision";
@@ -48,6 +49,7 @@ const BOB_INBOX = `${BOB}/inbox`;
 const CAROL_ID = "00000000-0000-4000-8000-0000000002ca" as const;
 const CAROL = "https://remote.example.com/users/carol";
 const CAROL_INBOX = `${CAROL}/inbox`;
+const HELD = "https://held.example/actor";
 const NOT_AUTHORIZED = "Not authorized to read fields for ActivityDeliveryPlan";
 // Fedify refuses to fetch a private address, so it stays unresolved without a
 // request being made.
@@ -338,7 +340,91 @@ const send = (
   proceedWithResolvedSubset = false,
 ) => ({ planId, idempotencyKey, proceedWithResolvedSubset });
 
+/**
+ * Plans the delivery of an activity addressed to an actor whose document is
+ * held back while `interrupt` runs, and then fails to load.
+ * @param interrupt Cancels the request or shuts the server down.
+ * @returns The statuses of the plans stored once every operation settles.
+ */
+async function planInterrupted(
+  interrupt: (request: AbortController, shutdown: AbortController) => void,
+): Promise<readonly string[]> {
+  const loading = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  const pending = new Set<Promise<unknown>>();
+  const trackOperation: OperationTracker = async (operation) => {
+    // oxlint-disable-next-line promise/prefer-await-to-then
+    const task = Promise.resolve().then(operation);
+    pending.add(task);
+    try {
+      return await task;
+    } finally {
+      pending.delete(task);
+    }
+  };
+  const request = new AbortController();
+  const shutdown = new AbortController();
+  let held = false;
+  return await withTestHarness(
+    async (harness) => {
+      const { save, auth, db } = await client(harness);
+      const activityId = await save([HELD]);
+      const response = (async () => {
+        try {
+          await harness.post(
+            { query: PLAN, variables: { input: { activityId } } },
+            { ...auth, signal: request.signal },
+          );
+        } catch {
+          // A cancelled request has no response.
+        }
+      })();
+      await Promise.race([loading.promise, response]);
+      assert.ok(held, "Planning ended without loading the held actor.");
+      interrupt(request, shutdown);
+      released.resolve();
+      await response;
+      while (pending.size > 0) {
+        // oxlint-disable-next-line no-await-in-loop
+        await Promise.allSettled([...pending]);
+      }
+      const plans = await db
+        .select({ status: schema.deliveryPlans.status })
+        .from(schema.deliveryPlans);
+      return plans.map(({ status }) => status);
+    },
+    undefined,
+    undefined,
+    undefined,
+    {
+      shutdownSignal: shutdown.signal,
+      trackOperation,
+      authenticatedDocumentLoaderFactory: () => async (url) => {
+        if (url === HELD) {
+          held = true;
+          loading.resolve();
+          await released.promise;
+        }
+        throw new Error(`${url} is not served.`);
+      },
+    },
+  );
+}
+
 describe("activity delivery plans", () => {
+  it("plans to the end after the request is cancelled", async () => {
+    assert.deepEqual(await planInterrupted((request) => request.abort()), [
+      "pending",
+    ]);
+  });
+
+  it("stores no plan once the server shuts down while planning", async () => {
+    assert.deepEqual(
+      await planInterrupted((_, shutdown) => shutdown.abort()),
+      [],
+    );
+  });
+
   it("plans by the addressing and supersedes the previous plan", async () => {
     await withClient(async ({ mutate, save, run }) => {
       const activityId = await save([BOB, UNREACHABLE]);
