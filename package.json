@@ -8,6 +8,7 @@
     "@drfed/models": "workspace:*",
     "@electric-sql/pglite": "catalog:",
     "@fedify/fedify": "catalog:",
+    "@fedify/vocab": "catalog:",
     "@leonxlnx/taste-skill": "github:leonxlnx/taste-skill#f6b76575f949707b4e3c37cd86cb44b0b98643e8",
     "@logtape/logtape": "catalog:",
     "@open-circle/agent-skills": "github:open-circle/agent-skills#21d123742218d3cd748056fad78aa88d7da3dc96",
