@@ -217,8 +217,11 @@ export function expansionRow(
   return {
     revisionId,
     outcome: serialized.outcome,
+    // Bound as text, which postgres.js would otherwise serialize again.
     document:
-      serialized.document === null ? null : sql`${serialized.document}::jsonb`,
+      serialized.document === null
+        ? null
+        : sql`${serialized.document}::text::jsonb`,
     droppedTerms:
       serialized.droppedTerms === null ? null : [...serialized.droppedTerms],
     undefinedTerms:

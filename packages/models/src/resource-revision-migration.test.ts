@@ -150,7 +150,7 @@ async function seedLegacy(fixture: RevisionFixture): Promise<LegacyFixture> {
     await fixture.query(
       `INSERT INTO objects
       (id, actor_id, activity_id, fetched, type, content_html, document, created, published, updated, deleted)
-      VALUES ($1, $2, $3, $4::boolean, 'Note', 'legacy HTML', $5::json, $6::timestamptz, $6::timestamptz, $6::timestamptz, $7::timestamptz)`,
+      VALUES ($1, $2, $3, $4::boolean, 'Note', 'legacy HTML', $5::text::json, $6::timestamptz, $6::timestamptz, $6::timestamptz, $7::timestamptz)`,
       [
         objectId,
         actor,
@@ -162,7 +162,7 @@ async function seedLegacy(fixture: RevisionFixture): Promise<LegacyFixture> {
       ],
     );
     await fixture.query(
-      "INSERT INTO activities (id, actor_id, object_id, type, document, created, published) VALUES ($1, $2, $3, 'Create', $4::json, $5::timestamptz, $5::timestamptz)",
+      "INSERT INTO activities (id, actor_id, object_id, type, document, created, published) VALUES ($1, $2, $3, 'Create', $4::text::json, $5::timestamptz, $5::timestamptz)",
       [activityId, actor, objectId, definition.activity, created],
     );
     pairs.push({
@@ -215,9 +215,9 @@ async function seedLegacy(fixture: RevisionFixture): Promise<LegacyFixture> {
   await fixture.query(
     `INSERT INTO activity_deliveries
     (id, instance_id, direction, status, verification_result, activity_id, activity_iri, body, payload, fetched_object, carried_snapshot, carried_object_snapshot, inbox_url, completed)
-    VALUES ($1, $2, 'inbound', 'received', 'verified', $3, 'https://remote.example/ap/creates/embedded', '\\x'::bytea, $4::jsonb, NULL, true, true, 'https://revision-test.example/inbox', now()),
-      ($5, $2, 'inbound', 'received', 'verified', $6, 'https://remote.example/ap/creates/fetched', '\\x'::bytea, $7::jsonb, $8::jsonb, true, true, 'https://revision-test.example/inbox', now()),
-      ($9, $2, 'inbound', 'received', 'verified', $10, 'https://remote.example/ap/creates/unavailable-object', '\\x'::bytea, $11::jsonb, NULL, true, true, 'https://revision-test.example/inbox', now())`,
+    VALUES ($1, $2, 'inbound', 'received', 'verified', $3, 'https://remote.example/ap/creates/embedded', '\\x'::bytea, $4::text::jsonb, NULL, true, true, 'https://revision-test.example/inbox', now()),
+      ($5, $2, 'inbound', 'received', 'verified', $6, 'https://remote.example/ap/creates/fetched', '\\x'::bytea, $7::text::jsonb, $8::text::jsonb, true, true, 'https://revision-test.example/inbox', now()),
+      ($9, $2, 'inbound', 'received', 'verified', $10, 'https://remote.example/ap/creates/unavailable-object', '\\x'::bytea, $11::text::jsonb, NULL, true, true, 'https://revision-test.example/inbox', now())`,
     [
       embeddedDeliveryId,
       localInstance,

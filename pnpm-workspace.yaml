@@ -36,7 +36,7 @@ permissions:
     skills: true
 
 catalog:
-  "@electric-sql/pglite": ^0.5.3
+  "@electric-sql/pglite": ^0.5.17
   "@faker-js/faker": ^10.5.0
   "@fedify/fedify": 2.5.0-dev.2894
   "@fedify/postgres": 2.5.0-dev.2894
@@ -68,7 +68,7 @@ catalog:
   "@upyo/logtape": 0.6.0
   "@upyo/mock": 0.6.0
   "@upyo/smtp": 0.6.0
-  drizzle-orm: 1.0.0-beta.22
+  drizzle-orm: 1.0.0-rc.6
   graphql: ^16.14.2
   pg: ^8.21.0
   postgres: ^3.4.9

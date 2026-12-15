@@ -69,7 +69,7 @@ it("reuses A after A, B, A without mutating material or firstSeen", async () => 
   const client = new PGlite();
   try {
     await migrate({ credentials: { driver: "pglite", client } });
-    const db = drizzle({ client, schema, relations });
+    const db = drizzle({ client, relations });
     const iri = "https://remote.example/key";
     const first = Temporal.Instant.from("2026-01-01T00:00:00Z");
     const last = first.add({ hours: 2 });

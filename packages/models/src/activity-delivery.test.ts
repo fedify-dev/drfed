@@ -41,7 +41,7 @@ it("enforces delivery constraints, key retention and outbound state transitions"
   const client = new PGlite();
   try {
     await migrate({ credentials: { driver: "pglite", client } });
-    const db = drizzle({ client, schema, relations });
+    const db = drizzle({ client, relations });
     const instanceId = uuidV7();
     await db
       .insert(schema.instances)
@@ -350,7 +350,7 @@ it("keeps one row per delivery and actor and requires a role", async () => {
   const client = new PGlite();
   try {
     await migrate({ credentials: { driver: "pglite", client } });
-    const db = drizzle({ client, schema, relations });
+    const db = drizzle({ client, relations });
     const instanceId = uuidV7();
     const otherInstanceId = uuidV7();
     const actorId = uuidV7();
@@ -552,7 +552,7 @@ it("marks only an inbound delivery carrying the stored activity as such, whateve
   const client = new PGlite();
   try {
     await migrate({ credentials: { driver: "pglite", client } });
-    const db = drizzle({ client, schema, relations });
+    const db = drizzle({ client, relations });
     const instanceId = uuidV7();
     await db
       .insert(schema.instances)
@@ -674,7 +674,7 @@ it("marks only an inbound delivery carrying the stored object as such, however l
   const client = new PGlite();
   try {
     await migrate({ credentials: { driver: "pglite", client } });
-    const db = drizzle({ client, schema, relations });
+    const db = drizzle({ client, relations });
     const instanceId = uuidV7();
     await db
       .insert(schema.instances)
@@ -836,7 +836,7 @@ it("links only verified and accepted inbound deliveries to the activity they nam
   const client = new PGlite();
   try {
     await migrate({ credentials: { driver: "pglite", client } });
-    const db = drizzle({ client, schema, relations });
+    const db = drizzle({ client, relations });
     const instanceId = uuidV7();
     await db
       .insert(schema.instances)

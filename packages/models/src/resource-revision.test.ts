@@ -122,7 +122,7 @@ async function legacyObject(fixture: RevisionFixture) {
     [actorId, instanceId],
   );
   await fixture.query(
-    "INSERT INTO objects (id, actor_id, type, content_html, document) VALUES ($1, $2, 'Note', 'legacy', $3::json)",
+    "INSERT INTO objects (id, actor_id, type, content_html, document) VALUES ($1, $2, 'Note', 'legacy', $3::text::json)",
     [objectId, actorId, JSON.stringify({ type: "Note", content: "legacy" })],
   );
   return objectId;

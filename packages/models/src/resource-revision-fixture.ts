@@ -22,7 +22,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import { type Database, migrate, relations, schema } from "@drfed/models";
+import { type Database, migrate, relations } from "@drfed/models";
 import { preparePostgresDatabase } from "@drfed/models/migration-session";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
@@ -56,7 +56,7 @@ export function revisionConnection(url: string): RevisionFixture & {
 } {
   const client = postgres(url, { max: 1, onnotice: () => undefined });
   return {
-    db: drizzlePostgres({ client, schema, relations }),
+    db: drizzlePostgres({ client, relations }),
     url,
     upgrade: () => migrate({ credentials: { url } }),
     async query<T extends Record<string, unknown>>(
@@ -135,7 +135,7 @@ async function withPgliteRevisionDatabase(
       });
     }
     await run({
-      db: drizzlePglite({ client, schema, relations }),
+      db: drizzlePglite({ client, relations }),
       upgrade,
       query: (statement, parameters) =>
         client.query(statement, [...(parameters ?? [])]),

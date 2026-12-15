@@ -21,23 +21,17 @@ import type {
 } from "drizzle-orm/pg-core";
 
 import { relations } from "./relations.ts";
-import * as schema from "./schema.ts";
 
 /**
  * A database instance.
  */
-export type Database = PgAsyncDatabase<
-  PgQueryResultHKT,
-  typeof schema,
-  typeof relations
->;
+export type Database = PgAsyncDatabase<PgQueryResultHKT, typeof relations>;
 
 /**
  * A transaction instance.
  */
 export type Transaction = PgAsyncTransaction<
   PgQueryResultHKT,
-  typeof schema,
   typeof relations
 >;
 

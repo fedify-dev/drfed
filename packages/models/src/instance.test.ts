@@ -28,7 +28,7 @@ it("registers a remote host once, and never answers with a local instance", asyn
   const client = new PGlite();
   try {
     await migrate({ credentials: { driver: "pglite", client } });
-    const db = drizzle({ client, schema, relations });
+    const db = drizzle({ client, relations });
     const created = await ensureRemoteInstance(db, "remote.example");
     assert.equal(created?.host, "remote.example");
     assert.equal(created?.localId, null);

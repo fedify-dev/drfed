@@ -16,7 +16,7 @@
 import createFederation from "@drfed/federation";
 import { type YogaServerOptions, createYogaServer } from "@drfed/graphql";
 import type { ServerContext, UserContext } from "@drfed/graphql/builder";
-import { type Database, migrate, relations, schema } from "@drfed/models";
+import { type Database, migrate, relations } from "@drfed/models";
 import { PGlite } from "@electric-sql/pglite";
 import {
   type Federation,
@@ -148,7 +148,7 @@ export async function withTemporaryDatabase<T>(
   const client = new PGlite({ loadDataDir: await getDatabaseSnapshot() });
   try {
     await client.waitReady;
-    const db: Database = drizzle({ client, relations, schema });
+    const db: Database = drizzle({ client, relations });
     // oxlint-disable-next-line promise/prefer-await-to-callbacks
     return await callback(db);
   } finally {

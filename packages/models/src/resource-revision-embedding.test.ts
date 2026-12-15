@@ -172,7 +172,7 @@ for (const backend of revisionBackends) {
         [actorId, instanceId],
       );
       await fixture.query(
-        "INSERT INTO objects (id, actor_id, type, content_html, document) VALUES ($1, $2, 'Note', 'first', $3::json)",
+        "INSERT INTO objects (id, actor_id, type, content_html, document) VALUES ($1, $2, 'Note', 'first', $3::text::json)",
         [objectId, actorId, JSON.stringify(document)],
       );
       const revisionId = await fixture.db.transaction(async (tx) => {

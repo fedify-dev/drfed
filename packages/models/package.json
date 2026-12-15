@@ -184,7 +184,7 @@
   "devDependencies": {
     "@logtape/testing-node": "catalog:",
     "@types/node": "catalog:",
-    "drizzle-kit": "1.0.0-beta.22",
+    "drizzle-kit": "1.0.0-rc.6",
     "tsdown": "catalog:",
     "typescript": "catalog:"
   },

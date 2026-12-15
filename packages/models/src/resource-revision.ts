@@ -530,7 +530,8 @@ async function appendPrepared(
       kind,
       capture: capture ?? previous!.capture,
       projection: projection ?? previous!.projection,
-      document: serialized === null ? null : sql`${serialized}::json`,
+      // Bound as text, which postgres.js would otherwise serialize again.
+      document: serialized === null ? null : sql`${serialized}::text::json`,
       deleted,
       formerTypes,
     })
@@ -898,7 +899,8 @@ export async function writeTypedResourceRevision(
           ...input.columns,
           // The edited document is local, not a copy fetched from its IRI.
           fetched: false,
-          document: sql`${prepared.serialized}::json`,
+          // Bound as text, which postgres.js would otherwise serialize again.
+          document: sql`${prepared.serialized}::text::json`,
         })
         .where(eq(objects.id, prepared.resourceId));
       await replaceAddressing(

@@ -115,7 +115,7 @@ class TableQueue extends InProcessMessageQueue {
       // oxlint-disable-next-line no-await-in-loop
       await this.#db.execute(sql`
         INSERT INTO ${sql.identifier(QUEUE_TABLE)} (message)
-        VALUES (${JSON.stringify(message)}::jsonb)
+        VALUES (${JSON.stringify(message)}::text::jsonb)
       `);
     }
     await super.enqueueMany(messages, enqueueOptions);
@@ -159,7 +159,7 @@ async function withEnvironment(
       max: CONNECTIONS,
       onnotice: () => undefined,
     });
-    const db: Database = drizzle({ client, schema, relations });
+    const db: Database = drizzle({ client, relations });
     await seedLocalActor(db);
     await seedRemoteActor(db);
     await db.insert(schema.accounts).values({
