@@ -31,6 +31,7 @@ import { type DocumentLoader, FetchError } from "@fedify/vocab-runtime";
 import { describeError } from "../activity-delivery/queue.ts";
 import type { WritingActor } from "../local-write/actor.ts";
 import { instanceUrl } from "../origin.ts";
+import { DocumentTooLargeError, withSizeLimit } from "./document-limit.ts";
 import { isRecipientIri } from "./targets.ts";
 import type {
   ActorInboxes,
@@ -116,6 +117,9 @@ const LIMIT_EXCEEDED: Failure = { reason: "limit_exceeded" };
  */
 export function classifyFailure(error: unknown): Failure {
   if (error instanceof BudgetExceededError) return LIMIT_EXCEEDED;
+  if (error instanceof DocumentTooLargeError) {
+    return { ...LIMIT_EXCEEDED, error: describeError(error) };
+  }
   const statusCode =
     error instanceof FetchError ? (error.response?.status ?? null) : null;
   const reason =
@@ -284,7 +288,7 @@ export async function resolveTargets(
     undefined,
   );
   const loader = withSignal(
-    await ctx.getDocumentLoader({ identifier: sender.id }),
+    withSizeLimit(await ctx.getDocumentLoader({ identifier: sender.id })),
     signal,
   );
   const contextLoader = withSignal(ctx.contextLoader, signal);
@@ -311,12 +315,21 @@ export async function resolveTargets(
    * items, as in Fedify's `traverseCollection()`, so its `next` is not
    * followed.  Items embedded without an `id` name no one, so a collection
    * that lists any is not enumerable; such an item that is a collection is
-   * not read in place.  A failure met earlier, such as a limit, is told
+   * not read in place.  At most {@link MAXIMUM_RECIPIENTS} items are kept,
+   * and items or pages left after them leave the collection unresolved, as
+   * a local collection is.  A failure met earlier, such as a limit, is told
    * instead.
    * @returns The members, and why reading stopped before the end.
    */
   async function traverse(collection: Collection): Promise<Members> {
-    const members: string[] = asIri(collection.itemIds);
+    const members: string[] = [];
+    /** @returns Whether items were left out, past the limit. */
+    const take = (items: readonly string[]): boolean => {
+      const room = MAXIMUM_RECIPIENTS - members.length;
+      members.push(...items.slice(0, room));
+      return items.length > room;
+    };
+    const full = () => members.length >= MAXIMUM_RECIPIENTS;
     const pageOptions = { documentLoader: counted, contextLoader };
     const pages = new Set<string>(
       [collection.id, collection.firstId].flatMap((url) =>
@@ -325,23 +338,26 @@ export async function resolveTargets(
     );
     let paged = false;
     try {
-      let withoutId = await countItemsWithoutId(collection, contextLoader);
-      // Items already past the limit leave the pages unread.
-      if (members.length > MAXIMUM_RECIPIENTS && collection.firstId != null) {
+      // Pages left after the limit stay unread.
+      if (
+        take(asIri(collection.itemIds)) ||
+        (full() && collection.firstId != null)
+      ) {
         return { members, failure: LIMIT_EXCEEDED };
       }
+      let withoutId = await countItemsWithoutId(collection, contextLoader);
       let page: CollectionPage | null = await collection.getFirst(pageOptions);
       while (page != null) {
         paged = true;
         if (page.id != null) pages.add(page.id.href);
-        members.push(...asIri(page.itemIds));
+        if (take(asIri(page.itemIds))) {
+          return { members, failure: LIMIT_EXCEEDED };
+        }
         withoutId += await countItemsWithoutId(page, contextLoader);
         const next = page.nextId?.href;
         // The last page, or one already read: nothing is left to read.
         if (next == null || pages.has(next)) break;
-        if (members.length > MAXIMUM_RECIPIENTS) {
-          return { members, failure: LIMIT_EXCEEDED };
-        }
+        if (full()) return { members, failure: LIMIT_EXCEEDED };
         pages.add(next);
         signal?.throwIfAborted();
         page = await page.getNext(pageOptions);
@@ -450,6 +466,9 @@ export async function resolveTargets(
       }
       if (object instanceof Collection) {
         spend();
+        // The parsed document is let go once its members are kept, so that a
+        // plan does not hold every collection it read until it ends.
+        let unread: Collection | null = object;
         return {
           kind: "collection",
           // A page's `totalItems` counts the collection it is part of.
@@ -457,7 +476,13 @@ export async function resolveTargets(
             object instanceof CollectionPage
               ? null
               : declaredCount(object.totalItems),
-          load: () => traverse(object),
+          async load() {
+            const collection = unread;
+            // `expand()` keeps the members, so a collection is read once.
+            if (collection == null) throw new Error("It was already read.");
+            unread = null;
+            return await traverse(collection);
+          },
         };
       }
       return unresolved({ reason: "unsupported_type" });

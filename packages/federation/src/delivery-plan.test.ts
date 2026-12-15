@@ -18,6 +18,7 @@
 // oxlint-disable no-await-in-loop
 
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -115,6 +116,8 @@ const EX = "https://example.com/ns#";
 const EXTENDED_CONTEXT = [AS, { ex: EX, exTerm: "ex:term" }];
 /** The largest `totalItems` a plan keeps as declared. */
 const MAXIMUM_DECLARED_TOTAL_ITEMS = 2_147_483_647;
+/** The largest document a plan reads, in bytes of its JSON text. */
+const MAXIMUM_DOCUMENT_BYTES = 1_048_576;
 const POLL_INTERVAL_MS = 20;
 const MAXIMUM_POLLS = 500;
 
@@ -1367,6 +1370,135 @@ describe("planDelivery()", () => {
         assert.ok(!recipients.includes(storedActorIri(1000)));
         // Stored actors are read without a request.
         assert.deepEqual(fetched, ["/crowd"]);
+      });
+    });
+  });
+
+  it("stops at the item limit of a collection that repeats an actor", async () => {
+    const documents: Documents = (base) => ({
+      "/echo": {
+        "@context": AS,
+        id: `${base}/echo`,
+        type: "Collection",
+        items: [
+          ...Array.from({ length: 1000 }, () => storedActorIri(0)),
+          storedActorIri(1),
+        ],
+      },
+    });
+    await withRemote(documents, async ({ base }) => {
+      await withEnvironment(async (env) => {
+        await storeActors(env.db, 2);
+        const activityId = await saveActivity(env, [`${base}/echo`]);
+        const { id } = await plan(env, activityId);
+
+        assert.deepEqual(await unresolvedTargets(env.db, id), [
+          [`${base}/echo`, "limit_exceeded"],
+        ]);
+        assert.deepEqual(await resolvedCollections(env.db, id), []);
+        // Only one actor is met, but the items past the limit are not read.
+        assert.deepEqual(await recipientIris(env.db, id), [storedActorIri(0)]);
+      });
+    });
+  });
+
+  it("stops at the item limit on the last page", async () => {
+    // One actor repeated, so that the limit of actors does not stop it first.
+    const documents: Documents = (base) => ({
+      "/pages": paged(base, "pages", "pages/1"),
+      "/pages/1": {
+        "@context": AS,
+        id: `${base}/pages/1`,
+        type: "CollectionPage",
+        items: Array.from({ length: 600 }, () => storedActorIri(0)),
+        next: `${base}/pages/2`,
+      },
+      "/pages/2": {
+        "@context": AS,
+        id: `${base}/pages/2`,
+        type: "CollectionPage",
+        items: [
+          ...Array.from({ length: 400 }, () => storedActorIri(0)),
+          storedActorIri(1),
+        ],
+      },
+    });
+    await withRemote(documents, async ({ base, fetched }) => {
+      await withEnvironment(async (env) => {
+        await storeActors(env.db, 2);
+        const activityId = await saveActivity(env, [`${base}/pages`]);
+        const { id } = await plan(env, activityId);
+
+        assert.deepEqual(await unresolvedTargets(env.db, id), [
+          [`${base}/pages`, "limit_exceeded"],
+        ]);
+        assert.deepEqual(await resolvedCollections(env.db, id), []);
+        assert.deepEqual(await recipientIris(env.db, id), [storedActorIri(0)]);
+        assert.deepEqual(fetched, ["/pages", "/pages/1", "/pages/2"]);
+      });
+    });
+  });
+
+  it("leaves the pages after the item limit unread", async () => {
+    const documents: Documents = (base) => ({
+      "/full": {
+        "@context": AS,
+        id: `${base}/full`,
+        type: "Collection",
+        items: storedActorIris(1000),
+        first: `${base}/full/1`,
+      },
+      "/full/1": {
+        "@context": AS,
+        id: `${base}/full/1`,
+        type: "CollectionPage",
+        items: [],
+      },
+    });
+    await withRemote(documents, async ({ base, fetched }) => {
+      await withEnvironment(async (env) => {
+        await storeActors(env.db, 1000);
+        const activityId = await saveActivity(env, [`${base}/full`]);
+        const { id } = await plan(env, activityId);
+
+        assert.deepEqual(await unresolvedTargets(env.db, id), [
+          [`${base}/full`, "limit_exceeded"],
+        ]);
+        assert.equal((await recipientIris(env.db, id)).length, 1000);
+        assert.deepEqual(fetched, ["/full"]);
+      });
+    });
+  });
+
+  it("refuses a document past the size limit", async () => {
+    /** @returns An actor whose document has as many bytes of JSON text. */
+    const sized = (base: string, name: string, bytes: number) => {
+      const document = { ...person(base, name), summary: "" };
+      const padding = bytes - Buffer.byteLength(JSON.stringify(document));
+      return { ...document, summary: "x".repeat(padding) };
+    };
+    const documents: Documents = (base) => ({
+      "/fits": sized(base, "fits", MAXIMUM_DOCUMENT_BYTES),
+      "/large": sized(base, "large", MAXIMUM_DOCUMENT_BYTES + 1),
+    });
+    await withRemote(documents, async ({ base }) => {
+      await withEnvironment(async (env) => {
+        const activityId = await saveActivity(env, [
+          `${base}/fits`,
+          `${base}/large`,
+        ]);
+        const { id } = await plan(env, activityId);
+
+        assert.deepEqual(await recipientIris(env.db, id), [`${base}/fits`]);
+        assert.deepEqual(await unresolvedErrors(env.db, id), [
+          [
+            `${base}/large`,
+            "limit_exceeded",
+            `DocumentTooLargeError: The document of ${base}/large has ` +
+              `${MAXIMUM_DOCUMENT_BYTES + 1} bytes, more than the ` +
+              `${MAXIMUM_DOCUMENT_BYTES} bytes a plan reads.`,
+          ],
+        ]);
       });
     });
   });

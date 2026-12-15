@@ -174,41 +174,41 @@ driver sends in one query fails as `parameter_limit_exceeded`, and planning
 stores nothing.  DrFed sets no limit of its own, so the driver's limit
 applies as it is.  Stored
 actors and local collections are read from the database, and the rest is
-fetched with the sender's key.  Nothing fetched is stored.  One plan makes at
-most 64 collection requests and looks at most at 1,000 actors; what is left is
-recorded as unresolved with the reason.  A collection is read up to 1,000
-items: one with pages or rows left after them is unresolved, and the members
-read before it stopped stay recipients.  A collection page named as a target
-gives its own items, and its `next` is not followed.  A collection that lists
-embedded items without an `id` is unresolved as `not_enumerable`, with their
-number in the error.  The plan keeps the
-revision, the
-destinations and their recipients, the collections traversed, and the
-unresolved targets, none of which changes afterwards.  Each named collection
-traversed keeps the recipients it reached, the distinct item IRIs it listed,
-and the `totalItems` its document declared, or none when the declared value is
-not an integer from 0 to 2147483647, the largest a 32-bit column and a GraphQL
-`Int` hold; the two counts may differ in
-either direction, so both are kept as evidence, and a difference does not stop
-the plan from being sent.  Collections reached through a named one have no
-entry of their own.  An activity has at most
-one `pending` plan: a new one supersedes it.  The plan is stored in a
-transaction that checks the principal's permission to send as the actor again,
-locking the actor and permission rows, then locks the pending plan
-`FOR UPDATE`, as a confirmation locks them, and looks for a dispatch again, so
-that a permission revoked while the plan was resolved stores nothing, and an
-activity sent meanwhile fails as `already_dispatched` instead of leaving a
-plan nobody can send.  The caller
+fetched with the sender's key.  Nothing fetched is stored.  A fetched document
+is read only up to 1 MiB of JSON text, since a debugging tool needs no more and
+processing it as JSON-LD costs about three seconds a 12 MiB collection; a
+larger one is unresolved as `limit_exceeded`.  Fedify has already received such
+a document, up to its own 16 MiB, before DrFed can refuse it.  One plan makes
+at most 64 collection requests and looks at most at 1,000 actors; what is left
+is recorded as unresolved with the reason.  A collection is read up to 1,000
+items: one with items, pages, or rows left after them is unresolved, and the
+members read before it stopped stay recipients.  A collection page named as a
+target gives its own items, and its `next` is not followed.  A collection that
+lists embedded items without an `id` is unresolved as `not_enumerable`, with
+their number in the error.  The plan keeps the revision, the destinations and
+their recipients, the collections traversed, and the unresolved targets, none
+of which changes afterwards.  Each named collection traversed keeps the
+recipients it reached, the distinct item IRIs it listed, and the `totalItems`
+its document declared, or none when the declared value is not an integer from 0
+to 2147483647, the largest a 32-bit column and a GraphQL `Int` hold; the two
+counts may differ in either direction, so both are kept as evidence, and a
+difference does not stop the plan from being sent.  Collections reached through
+a named one have no entry of their own.  An activity has at most one `pending`
+plan: a new one supersedes it.  The plan is stored in a transaction that checks
+the principal's permission to send as the actor again, locking the actor and
+permission rows, then locks the pending plan `FOR UPDATE`, as a confirmation
+locks them, and looks for a dispatch again, so that a permission revoked while
+the plan was resolved stores nothing, and an activity sent meanwhile fails as
+`already_dispatched` instead of leaving a plan nobody can send.  The caller
 passes `unreadableRevisions`, and an activity whose current revision the
 principal may not read fails as `activity_not_found` before its document is
 read.  When the `signal` the caller passes aborts before the plan is written,
 up to the moment that transaction holds the pending plan, `planDelivery`
-rejects with its reason and stores and supersedes nothing; an abort after
-that is the same as a lost response.  GraphQL passes the signal of the
-server's shutdown alone, so a plan whose request is cancelled, as when its
-client goes away, is still made and stored.  Such a plan supersedes one a
-retry stored before it, and sending the retry's plan then fails as
-`plan_superseded`.
+rejects with its reason and stores and supersedes nothing; an abort after that
+is the same as a lost response.  GraphQL passes the signal of the server's
+shutdown alone, so a plan whose request is cancelled, as when its client goes
+away, is still made and stored.  Such a plan supersedes one a retry stored
+before it, and sending the retry's plan then fails as `plan_superseded`.
 
 Each recipient is delivered through its shared inbox only when it declares
 one and the delivered document shows the receiving server that it is a
