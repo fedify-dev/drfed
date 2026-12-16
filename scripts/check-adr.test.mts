@@ -40,15 +40,18 @@ async function fixture(context: TestContext) {
   async function write(path: string, content: string) {
     await writeFile(join(cwd, path), content);
   }
-  async function check() {
+  async function check(expectedStatus: 0 | 1) {
     const result = await execute(process.execPath, ["scripts/check-adr.mts"], {
       cwd,
       env,
-    }).catch((error: unknown) => {
-      const failure = error as { code?: number; stderr?: string };
-      assert.equal(failure.code, 1, failure.stderr ?? "");
-      return { stderr: failure.stderr ?? "" };
-    });
+    }).then(
+      ({ stderr }) => ({ status: 0, stderr }),
+      (error: unknown) => {
+        const failure = error as { code?: unknown; stderr?: string };
+        return { status: failure.code, stderr: failure.stderr ?? "" };
+      },
+    );
+    assert.equal(result.status, expectedStatus, result.stderr);
     return result.stderr;
   }
   await Promise.all([
@@ -77,7 +80,7 @@ test("prefers main and orders merges by first parent", async (context) => {
   await write(second, "# ADR 7314: Second\n");
   await git("add", second);
   await git("commit", "--date=2001-01-01T00:00:00Z", "-m", "Propose second");
-  assert.equal(await check(), "");
+  assert.equal(await check(0), "");
   await git("switch", "main");
   await git("switch", "-c", "first");
   await write(first, "# ADR 7314: First\n");
@@ -88,7 +91,7 @@ test("prefers main and orders merges by first parent", async (context) => {
   const firstMerge = await git("rev-parse", "--short=12", "HEAD");
   await git("switch", "second");
   await git("merge", "--no-ff", "main", "-m", "Merge upstream into second");
-  assert.match(await check(), /Keep docs\/adr\/7314-existing\.md/u);
+  assert.match(await check(1), /Keep docs\/adr\/7314-existing\.md/u);
 
   await git("switch", "main");
   await git("merge", "--no-ff", "second", "-m", "Merge second");
@@ -98,7 +101,7 @@ test("prefers main and orders merges by first parent", async (context) => {
   );
   await write(first, "# ADR 7314: First\n\nrelated: ./7314-earlier-draft.md\n");
   await write("docs/notes.md", "Based on ADR 7314.\n");
-  const diagnostic = await check();
+  const diagnostic = await check(1);
   assert.match(diagnostic, /Duplicate ADR number 7314/u);
   assert.match(diagnostic, /Keep docs\/adr\/7314-existing\.md/u);
   assert.ok(diagnostic.includes(`(${firstMerge})`), diagnostic);
@@ -115,7 +118,7 @@ test("asks for a decision when both ADRs land together", async (context) => {
   await write("docs/adr/7314-earlier-draft.md", "# ADR 7314: Second\n");
   await git("add", "docs/adr");
   await git("commit", "-m", "Introduce both ADRs");
-  const diagnostic = await check();
+  const diagnostic = await check(1);
   assert.match(diagnostic, /Agree which file should keep this number/u);
   assert.doesNotMatch(diagnostic, /^ {2}Keep /mu);
 });
