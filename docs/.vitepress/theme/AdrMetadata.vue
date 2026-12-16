@@ -65,12 +65,13 @@ const dates = computed(() =>
 
 function adrLinks(...paths: (string | undefined)[]) {
   return paths.flatMap((path) => {
-    const match = /^\.\/(?<number>\d{4})-[a-z0-9-]+\.md$/u.exec(path ?? "");
+    const filename = path?.replace(/^\.\//u, "");
+    const match = /^(?<number>\d{4})-[a-z0-9-]+\.md$/u.exec(filename ?? "");
     if (!match?.groups) return [];
     return [
       {
         label: `ADR ${match.groups.number}`,
-        href: withBase(`/adr/${match[0].slice(2, -3)}`),
+        href: withBase(`/adr/${match[0].slice(0, -3)}`),
       },
     ];
   });
