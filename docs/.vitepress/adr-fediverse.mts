@@ -37,12 +37,12 @@ function httpUrl(entries: (URL | Link | null)[]): string | undefined {
 
 async function actorAvatar(
   actor: Actor,
-  signal: AbortSignal,
+  loadWithDeadline: typeof loadDocument,
 ): Promise<string | undefined> {
   try {
     for await (const icon of actor.getIcons({
-      documentLoader: (url, options) =>
-        loadDocument(url, { ...options, signal }),
+      documentLoader: loadWithDeadline,
+      contextLoader: loadWithDeadline,
       suppressError: true,
     })) {
       const avatar = httpUrl([...icon.urls, icon.id]);
@@ -60,11 +60,16 @@ async function resolveProfile(
 ): Promise<FediverseProfile | undefined> {
   if (!/^acct:[^@\s]+@[^@\s]+$/iu.test(account)) return undefined;
   const signal = AbortSignal.timeout(5_000);
-  const actor = await lookupObject(account, { signal }).catch(() => null);
+  const loadWithDeadline: typeof loadDocument = (url, options) =>
+    loadDocument(url, { ...options, signal });
+  const actor = await lookupObject(account, {
+    signal,
+    contextLoader: loadWithDeadline,
+  }).catch(() => null);
   if (!isActor(actor)) return undefined;
   return {
     url: httpUrl([...actor.urls, actor.id]),
-    avatar: await actorAvatar(actor, signal),
+    avatar: await actorAvatar(actor, loadWithDeadline),
   };
 }
 
