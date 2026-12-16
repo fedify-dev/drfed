@@ -178,7 +178,16 @@ run = "node scripts/images/test/index.mts --engine podman"
 
 [tasks."test:scripts"]
 description = "Run the script tests that do not depend on the OS, in parallel"
-depends = ["test:image-scripts", "test:release-image", "test:smoke-http"]
+depends = [
+  "test:adr",
+  "test:image-scripts",
+  "test:release-image",
+  "test:smoke-http",
+]
+
+[tasks."test:adr"]
+description = "Exercise duplicate ADR diagnostics against Git histories"
+run = "node --test scripts/check-adr.test.mts"
 
 [tasks."test:image-scripts"]
 description = "Exercise the container engine, Compose image tag and layout calculations"
@@ -225,6 +234,10 @@ run = """
 #!/usr/bin/env nu
 shellcheck ...(glob 'docker/*.sh' --no-dir)
 """
+
+[tasks."check:adr"]
+description = "Check for duplicate ADR numbers"
+run = "node scripts/check-adr.mts"
 
 [tasks."check:packages"]
 description = "Check the package order against packages/ and the Containerfile"

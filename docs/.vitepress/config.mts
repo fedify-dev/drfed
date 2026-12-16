@@ -14,12 +14,16 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import { createHash } from "node:crypto";
+
 import { defineConfig } from "vitepress";
 
 import { forEngine } from "../../scripts/images/engines.mts";
+import { lookupFediverseProfile } from "./adr-fediverse.mts";
 
 // A ghcr.io/fedify-dev/drfed image tag in the documentation.
 const IMAGE_REFERENCE = /\bghcr\.io\/fedify-dev\/drfed:\d[0-9A-Za-z.-]*/gu;
+const ADR_PAGE = /^adr\/\d{4}-[^/]+\.md$/u;
 
 // Star-orbit symbol from https://github.com/hackers-pub/visual-identity
 // (exports/starorbit-transparent-17x12.svg), © 2025 Bak Eunji,
@@ -73,9 +77,39 @@ export default defineConfig({
   description:
     "Documentation for DrFed, a web-based platform for developing and debugging ActivityPub apps.",
   cleanUrls: true,
+  rewrites: { "adr/README.md": "adr/index.md" },
+  async transformPageData({ relativePath, frontmatter }) {
+    if (!ADR_PAGE.test(relativePath)) return;
+    const people = frontmatter["decision-makers"] as
+      | { email?: string; fediverse?: string }[]
+      | undefined;
+    if (!Array.isArray(people)) return;
+    frontmatter["decision-makers"] = await Promise.all(
+      people.map(async (person) => {
+        const email = person.email?.trim().toLowerCase();
+        const gravatarHash = email
+          ? createHash("sha256").update(email).digest("hex")
+          : undefined;
+        const fediverseProfile = person.fediverse
+          ? await lookupFediverseProfile(person.fediverse)
+          : undefined;
+        return { ...person, gravatarHash, fediverseProfile };
+      }),
+    );
+  },
   // Pages include these parts; they are not pages of their own.
   srcExclude: ["installation/container/parts/**"],
   markdown: {
+    config(md) {
+      // Keep ADRs readable on GitHub and put their metadata below the title.
+      md.renderer.rules.heading_close = (tokens, index, options, env, self) => {
+        const heading = self.renderToken(tokens, index, options);
+        const { relativePath } = env as { relativePath: string };
+        return tokens[index]!.tag === "h1" && ADR_PAGE.test(relativePath)
+          ? `${heading}<AdrMetadata />\n`
+          : heading;
+      };
+    },
     // Wrapping the default renderers before VitePress applies its plugins
     // runs this after code snippet imports have read their files.  A page's
     // containerEngine rewrites its shell commands, written for Docker, with
@@ -162,6 +196,10 @@ export default defineConfig({
       {
         text: "Internals",
         items: [
+          {
+            text: "Architecture decision records",
+            link: "/adr/",
+          },
           { text: "HTTP serving", link: "/internals/http-serving" },
           {
             text: "Configuration resolution",

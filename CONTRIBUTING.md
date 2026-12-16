@@ -887,6 +887,20 @@ author”.  Run
 `mise run fmt:docs` after editing Markdown.
 
 
+Architecture decision records
+-----------------------------
+
+Use an architecture decision record (ADR) for changes to package boundaries,
+public interfaces, persistent data, or other designs that are hard to change.
+[ADR 0000](./docs/adr/0000-architecture-decision-records.md) describes the
+format, when a decision is established, and how to supersede it.
+
+Link to the relevant ADR when documenting its design in *docs/internals/*.
+In Markdown, use the ADR number as the link text and a relative path to the
+record.  When a commit puts a decision into effect, consider citing the ADR
+number in the commit body and explaining the connection.
+
+
 Dependency policy
 -----------------
 

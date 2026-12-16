@@ -151,6 +151,9 @@ importers:
       '@fedify/fedify':
         specifier: 'catalog:'
         version: 2.4.3
+      '@fedify/vocab':
+        specifier: 'catalog:'
+        version: 2.4.3
       '@leonxlnx/taste-skill':
         specifier: github:leonxlnx/taste-skill#f6b76575f949707b4e3c37cd86cb44b0b98643e8
         version: https://codeload.github.com/leonxlnx/taste-skill/tar.gz/f6b76575f949707b4e3c37cd86cb44b0b98643e8
