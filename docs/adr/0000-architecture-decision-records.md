@@ -1,6 +1,6 @@
 ---
 added: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-16
 decision-makers:
   - name: ChanHaeng Lee
     email: 2chanhaeng@fedify.org
@@ -104,6 +104,25 @@ the old decision and its reasoning.  Editorial corrections, repaired links, and
 metadata updates can be made in place.  Keep `added` fixed and set `updated`
 on each edit, including edits that only add a replacement link.
 
+### Security fixes and postmortems
+
+Handle an embargoed vulnerability and its hotfix in private.  A hotfix
+addresses a specific incident, so keep ADR changes and number assignments
+out of that work.
+
+Once the relevant security updates and vulnerability details are public,
+discuss the incident in a public postmortem.  If the discussion leads to a
+change in a standing design rule or to a broader architectural decision,
+record the decision and its rationale through the usual ADR process.
+Assign any new ADR number when opening the public pull request.  This
+keeps numbers available to other contributors while a hotfix is pending
+([numbering concern][security-numbering], [advisory timing][security-timing],
+[postmortem proposal][security-postmortem]).
+
+[security-numbering]: https://github.com/fedify-dev/drfed/pull/213#issuecomment-7762183802
+[security-timing]: https://github.com/fedify-dev/drfed/pull/213#issuecomment-7762380096
+[security-postmortem]: https://github.com/fedify-dev/drfed/pull/213#issuecomment-7762388725
+
 ### Where to find and cite ADRs
 
 Keep the ADR index in *docs/adr/README.md* in number order for readers
@@ -169,5 +188,37 @@ Alternatives considered
     VitePress build would publish the same index under two URLs.  A route
     rewrite gives the GitHub directory and the documentation site one
     shared source and a single URL on the site.
+ -  Derive identifiers from title hashes, as in [FEP-a4ed].  Contributors
+    could pick identifiers independently, which helps when several ADRs are
+    drafted in parallel.  Tying the identifier to the title makes title
+    edits harder once others cite the record.  Sequential numbers also
+    make the order of records visible in a file listing.  We expect few
+    overlapping ADR pull requests in DrFed.  `mise run check` detects
+    duplicate numbers, and contributors can renumber the later proposal
+    during a rebase ([hash proposal][hash-review],
+    [filename order][order-review], [rebase discussion][rebase-review],
+    [numbering decision][numbering-reply]).
+ -  Publish ADRs over [ActivityPub] to invite feedback from the fediverse.
+    Publishing from `drfed.org` on behalf of decision makers on other
+    servers could fail the origin and ownership checks described in
+    [FEP-fe34].  A receiving server may reject the activity or its
+    attribution if the publisher lacks authority over the actors named
+    in `actor` or `attributedTo`.  A dedicated DrFed actor could publish the
+    records under its own identity.  Showing replies under each ADR would
+    add a way to fetch and refresh them alongside the static VitePress
+    site.  We expect too little feedback through the fediverse to justify
+    maintaining an ActivityPub publisher and reply display
+    ([publication proposal][activitypub-review],
+    [feedback discussion][rebase-review],
+    [publication trade-offs][activitypub-reply]).
 
 [MADR template]: https://github.com/adr/madr/blob/develop/template/adr-template.md
+[FEP-a4ed]: https://w3id.org/fep/a4ed
+[hash-review]: https://github.com/fedify-dev/drfed/pull/213#pullrequestreview-6360663800
+[order-review]: https://github.com/fedify-dev/drfed/pull/213#pullrequestreview-6362201711
+[rebase-review]: https://github.com/fedify-dev/drfed/pull/213#issuecomment-7757618940
+[numbering-reply]: https://github.com/fedify-dev/drfed/pull/213#issuecomment-7761510532
+[ActivityPub]: https://www.w3.org/TR/activitypub/
+[FEP-fe34]: https://w3id.org/fep/fe34
+[activitypub-review]: https://github.com/fedify-dev/drfed/pull/213#discussion_r4937204462
+[activitypub-reply]: https://github.com/fedify-dev/drfed/pull/213#discussion_r4941686482
