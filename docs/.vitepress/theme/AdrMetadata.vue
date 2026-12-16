@@ -35,7 +35,7 @@ interface AdrFrontmatter {
   updated?: string | Date;
   "decision-makers"?: DecisionMaker[];
   "replaced-by"?: string;
-  replaces?: string;
+  replaces?: string[];
   related?: string[];
 }
 
@@ -80,7 +80,7 @@ function adrLinks(...paths: (string | undefined)[]) {
 const successor = computed(() => adrLinks(metadata.value["replaced-by"])[0]);
 const relationships = computed(() =>
   [
-    { label: "Replaces", links: adrLinks(metadata.value.replaces) },
+    { label: "Replaces", links: adrLinks(...(metadata.value.replaces ?? [])) },
     { label: "Related", links: adrLinks(...(metadata.value.related ?? [])) },
   ].filter(({ links }) => links.length > 0),
 );

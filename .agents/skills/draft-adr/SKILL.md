@@ -66,10 +66,11 @@ If the release history is unclear and affects how you edit the record,
 check the relevant tags or ask.
 
 Revise an unestablished ADR in place. To change an established decision,
-write the next ADR and explain what changed. Set `replaces` in the new
-record and `replaced-by` in the old one, using relative paths like
-*./0007-example-decision.md*. Update the old record's `updated` date and
-preserve its decision and rationale. Editorial fixes and metadata
+write the next ADR and explain what changed. List the relative paths to its
+immediate predecessors in `replaces`, using a YAML sequence even for one
+entry. In each predecessor, set `replaced-by` to the new record's relative
+path and update `updated`. Preserve each predecessor's decision and
+rationale. Editorial fixes and metadata
 corrections can still be made in place. Use `related` for a list of
 relative paths to other relevant ADRs. Omit optional fields until they
 apply.
@@ -99,7 +100,8 @@ replaces ADR 0007. In *0008-new-decision.md*, include this field alongside
 the required frontmatter:
 
 ~~~~ yaml
-replaces: ./0007-example-decision.md
+replaces:
+  - ./0007-example-decision.md
 ~~~~
 
 In *0007-example-decision.md*, add the reverse link and update the date:

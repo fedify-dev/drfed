@@ -81,7 +81,7 @@ Start each record with YAML frontmatter.
 | `updated`         | The date of the latest edit, in the same format. Set it on edits to the body or frontmatter. |
 | `decision-makers` | Required. A list of one or more people who made the decision.                                |
 | `replaced-by`     | A relative Markdown file path to the ADR that supersedes this one.                           |
-| `replaces`        | A relative Markdown file path to the ADR this one supersedes.                                |
+| `replaces`        | A list of relative Markdown file paths to the ADRs this one supersedes.                      |
 | `related`         | A list of relative Markdown file paths to other relevant ADRs.                               |
 
 Each `decision-makers` entry requires a `name` and at least one public contact
@@ -97,17 +97,23 @@ records has shipped in a tagged DrFed release.  Both stable releases
 documentation, such as this one, use the first tagged release whose source
 includes the ADR.  Until both conditions are met, revise the decision in place.
 
-To change an established decision, add a new ADR.  Set `replaces` in the new
-record and `replaced-by` in the old one in the same pull request.  Explain what
-changed or why the same trade-offs now warrant a different choice.  Preserve
-the old decision and its reasoning.  Editorial corrections, repaired links, and
+To change an established decision, add a new ADR and explain what changed or
+why the same trade-offs now warrant a different choice.  Preserve the old
+decisions and their reasoning.  Editorial corrections, repaired links, and
 metadata updates can be made in place.  Keep `added` fixed and set `updated`
 on each edit, including edits that only add a replacement link.
 
-Use `replaces` for the immediate predecessor and `replaced-by` for the
-immediate successor.  If ADR 0003 replaces ADR 0002, which replaced ADR 0001,
-ADR 0003's `replaces` points only to ADR 0002, and ADR 0001's `replaced-by`
-still points to ADR 0002.  Follow the chain to find earlier or later records.
+In the same pull request, list every immediate predecessor in the new ADR's
+`replaces` field.  Use a YAML sequence even for a single entry.  Set each
+predecessor's `replaced-by` to the path of the new record.  A single decision
+can supersede several decisions that were previously made separately
+([supersession discussion][supersession-review]).
+
+Follow the links to find indirect relationships.  If ADR 0003 supersedes
+ADR 0002, which superseded ADR 0001, ADR 0003 lists only ADR 0002 in
+`replaces`.  ADR 0001's `replaced-by` still points to ADR 0002.
+
+[supersession-review]: https://github.com/fedify-dev/drfed/pull/213#discussion_r4942344363
 
 ### Security fixes and postmortems
 
