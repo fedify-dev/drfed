@@ -104,6 +104,11 @@ the old decision and its reasoning.  Editorial corrections, repaired links, and
 metadata updates can be made in place.  Keep `added` fixed and set `updated`
 on each edit, including edits that only add a replacement link.
 
+Use `replaces` for the immediate predecessor and `replaced-by` for the
+immediate successor.  If ADR 0003 replaces ADR 0002, which replaced ADR 0001,
+ADR 0003's `replaces` points only to ADR 0002, and ADR 0001's `replaced-by`
+still points to ADR 0002.  Follow the chain to find earlier or later records.
+
 ### Security fixes and postmortems
 
 Handle an embargoed vulnerability and its hotfix in private.  A hotfix
