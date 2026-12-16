@@ -88,3 +88,23 @@ project's Markdown checks when editing the checkout. Deliver the draft and
 note any facts still to confirm.
 Treat drafting, implementing, committing, and publishing as separate
 requests.
+
+
+Examples
+--------
+
+Read [ADR 0000](../../../docs/adr/0000-architecture-decision-records.md)
+for a complete record. For an example of supersession, suppose ADR 0008
+replaces ADR 0007. In *0008-new-decision.md*, include this field alongside
+the required frontmatter:
+
+~~~~ yaml
+replaces: ./0007-example-decision.md
+~~~~
+
+In *0007-example-decision.md*, add the reverse link and update the date:
+
+~~~~ yaml
+updated: 2026-12-16
+replaced-by: ./0008-new-decision.md
+~~~~
