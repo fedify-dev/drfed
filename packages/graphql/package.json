@@ -138,7 +138,7 @@
     "@drfed/models": "workspace:*",
     "@drfed/search-query": "workspace:*",
     "@faker-js/faker": "catalog:",
-    "@fedify/uri-template": "^2.3.1",
+    "@fedify/uri-template": "catalog:",
     "@fedify/fedify": "catalog:",
     "@fedify/vocab": "catalog:",
     "@logtape/graphql-yoga": "catalog:",

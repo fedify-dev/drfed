@@ -17,7 +17,7 @@ experimental = true
 ] }
 node = "26"
 npm = "12.2.0"
-"npm:@fedify/cli" = { version = "2.4.3", allow_low_downloads = true }
+"npm:@fedify/cli" = { version = "2.5.0-dev.2894", allow_low_downloads = true }
 "npm:oxlint" = "1.75.0"
 "npm:oxlint-tsgolint" = "7.0.2001"
 "npm:pglite-cli" = { version = "0.0.1", allow_low_downloads = true }

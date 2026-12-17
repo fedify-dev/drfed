@@ -21,6 +21,9 @@ catalogs:
     '@fedify/postgres':
       specifier: 2.5.0-dev.2894
       version: 2.5.0-dev.2894
+    '@fedify/uri-template':
+      specifier: 2.5.0-dev.2894
+      version: 2.5.0-dev.2894
     '@fedify/vocab':
       specifier: 2.5.0-dev.2894
       version: 2.5.0-dev.2894
@@ -373,8 +376,8 @@ importers:
         specifier: 'catalog:'
         version: 2.5.0-dev.2894
       '@fedify/uri-template':
-        specifier: ^2.3.1
-        version: 2.4.3
+        specifier: 'catalog:'
+        version: 2.5.0-dev.2894
       '@fedify/vocab':
         specifier: 'catalog:'
         version: 2.5.0-dev.2894
@@ -1213,10 +1216,6 @@ packages:
     peerDependencies:
       '@fedify/fedify': ^2.5.0-dev.2894+8f65fd6f
       postgres: ^3.4.7
-
-  '@fedify/uri-template@2.4.3':
-    resolution: {integrity: sha512-461V/LS1NMvd7RMKLVmopWqGcUTB7ovOae30iKuJEJ6WQiUi0O4nw3fF3G59Nz+WOA6F2zzaKPBqiPM5n/24bQ==}
-    engines: {bun: '>=1.1.0', deno: '>=2.0.0', node: '>=22.0.0'}
 
   '@fedify/uri-template@2.5.0-dev.2894':
     resolution: {integrity: sha512-rgh4n14d8Wvopf3Cib7ftHK9tIs2NQAV0dJ8fCyjb4WDNcQlmDwI0ICZm2a1DbNlwD2lUyxCgCX/cZWc8U6QgA==}
@@ -5598,8 +5597,6 @@ snapshots:
       '@logtape/logtape': 2.4.2
       postgres: 3.4.9
       temporal-polyfill: 1.0.4
-
-  '@fedify/uri-template@2.4.3': {}
 
   '@fedify/uri-template@2.5.0-dev.2894': {}
 

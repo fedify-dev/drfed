@@ -41,6 +41,7 @@ catalog:
   "@fedify/fedify": 2.5.0-dev.2894
   "@fedify/postgres": 2.5.0-dev.2894
   "@fedify/pglite": 2.5.0-dev.2894
+  "@fedify/uri-template": 2.5.0-dev.2894
   "@fedify/vocab": 2.5.0-dev.2894
   "@fedify/vocab-runtime": 2.5.0-dev.2894
   "@logtape/drizzle-orm": ^2.2.2
