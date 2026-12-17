@@ -1433,6 +1433,16 @@ describe("resolveTargets()", () => {
       });
     });
   });
+
+  it("rejects an abort with no target to resolve", async () => {
+    const reason = new Error("The server is shutting down.");
+    await withEnvironment(async (env) => {
+      await assert.rejects(
+        resolveTargets(env, sender, [], { signal: AbortSignal.abort(reason) }),
+        (error) => error === reason,
+      );
+    });
+  });
 });
 
 describe("planDelivery()", () => {
@@ -2275,6 +2285,83 @@ describe("planDelivery()", () => {
         );
       });
     });
+  });
+
+  it("tells an abort rather than a refusal found while planning", async () => {
+    const reason = new Error("The server is shutting down.");
+    const controller = new AbortController();
+    await withEnvironment(async (env) => {
+      const activityId = await saveActivity(env, [storedActorIri(0)]);
+
+      await withoutUnhandledRejections(async () => {
+        await assert.rejects(
+          planDelivery(
+            env,
+            PRINCIPAL,
+            { activityId },
+            {
+              signal: controller.signal,
+              // The activity is hidden from the principal once it aborted.
+              unreadableRevisions: (ids) => {
+                controller.abort(reason);
+                return Promise.resolve(new Set(ids));
+              },
+            },
+          ),
+          (error) => error === reason,
+        );
+      });
+      assert.equal(await env.db.$count(schema.deliveryPlans), 0);
+    });
+  });
+
+  it("tells an abort rather than a permission revoked meanwhile", async () => {
+    const reason = new Error("The server is shutting down.");
+    const controller = new AbortController();
+    let revoke: (() => Promise<void>) | null = null;
+    await withRemote(
+      DOCUMENTS,
+      async ({ base }) => {
+        await withEnvironment(async (env) => {
+          const activityId = await saveActivity(env, [`${base}/bob`]);
+          const other = await planDelivery(env, OTHER, { activityId });
+          assert.ok(other.ok);
+          revoke = async () => {
+            await env.db
+              .delete(schema.instanceMembers)
+              .where(eq(schema.instanceMembers.accountId, ACCOUNT_ID));
+          };
+          // The signal aborts as the plan is stored, while the permission is
+          // checked again.
+          const aborting = {
+            ...env,
+            db: abortingOnTransaction(env.db, controller, reason),
+          };
+
+          await withoutUnhandledRejections(async () => {
+            await assert.rejects(
+              planDelivery(
+                aborting,
+                PRINCIPAL,
+                { activityId },
+                { signal: controller.signal },
+              ),
+              (error) => error === reason,
+            );
+          });
+          const plans = await env.db.query.deliveryPlans.findMany({
+            where: { activityId },
+          });
+          assert.deepEqual(
+            plans.map(({ id, status }) => [id, status]),
+            [[other.plan.id, "pending"]],
+          );
+        });
+      },
+      async (path) => {
+        if (path === "/bob") await revoke?.();
+      },
+    );
   });
 
   it("stores nothing once the permission is revoked while planning", async () => {

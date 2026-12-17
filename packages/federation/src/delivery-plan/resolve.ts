@@ -816,6 +816,9 @@ export async function resolveTargets(
       });
     }
   }
+  // Nothing else sees an abort when no target is looked up, or while the
+  // last one is looked up in the database.
+  signal?.throwIfAborted();
   return {
     recipients: Array.from(
       recipients.values(),

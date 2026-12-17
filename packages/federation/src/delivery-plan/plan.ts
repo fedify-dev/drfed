@@ -16,6 +16,7 @@
 
 import { exceedsParameterLimit } from "@drfed/models/db";
 import {
+  type NewDeliveryPlanEntry,
   closeDeliveryPlan,
   findDeliveryPlan,
   findDispatchByActivity,
@@ -249,8 +250,9 @@ const readPlannableHead = async (
  * Stores a resolved plan, unless the activity was sent meanwhile.  Inside the
  * transaction that stores it, the principal's permission to send as the
  * actor is checked again with its rows locked, since resolving may take long
- * enough for it to be revoked, and the signal is checked once the activity's
- * pending plan is locked, since the signal may abort while it waits.
+ * enough for it to be revoked.  The signal is checked after that and again
+ * once the activity's pending plan is locked, since it may abort while either
+ * waits for its locks.
  * @param env The environment.
  * @param principal Who plans it.
  * @param entry The plan and everything under it.
@@ -260,7 +262,7 @@ const readPlannableHead = async (
 const storePlan = async (
   env: DeliveryPlanEnvironment,
   principal: WritePrincipal,
-  entry: Parameters<typeof insertDeliveryPlan>[1],
+  entry: NewDeliveryPlanEntry,
   signal: AbortSignal | undefined,
 ): Promise<PlanOutcome> => {
   try {
@@ -295,6 +297,88 @@ const storePlan = async (
 };
 
 /**
+ * Reads the activity and its actor, refuses what cannot be planned, and
+ * resolves the targets, all before anything is locked.
+ * @param env The environment.
+ * @param principal Who plans it.
+ * @param request The activity and the override, if any.
+ * @param options What the principal may not read, and the signal that stops
+ *                planning.
+ * @returns The plan to store, or why none can be made.
+ */
+async function preparePlan(
+  env: DeliveryPlanEnvironment,
+  principal: WritePrincipal,
+  request: PlanRequest,
+  options: PlanOptions,
+): Promise<
+  | { readonly entry: NewDeliveryPlanEntry }
+  | { readonly error: DeliveryPlanError }
+> {
+  const { db } = env;
+  const requested =
+    request.override == null ? null : lowercaseOverride(request.override);
+  const head = await readPlannableHead(db, request.activityId, options);
+  if (head == null) return { error: planError("activity_not_found") };
+  const activity = await toSendableActivity(env, env.rootOrigin, head.document);
+  if (activity == null) return { error: planError("unsendable_document") };
+  const senderResource = await db.query.resources.findFirst({
+    where: { iri: activity.actorId!.href, kind: "actor" },
+    columns: { id: true },
+  });
+  const sender = await findWritingActor(
+    db,
+    env.rootOrigin,
+    principal,
+    senderResource?.id ?? ("" as Uuid),
+    false,
+  );
+  if (isLocalWriteError(sender)) return { error: actorError(sender) };
+  const dispatch = await findDispatchByActivity(db, request.activityId);
+  if (dispatch != null) {
+    return { error: planError("already_dispatched", dispatch.id) };
+  }
+  const override =
+    requested == null
+      ? null
+      : await readOverride(env, sender, requested, options);
+  if (override != null && "code" in override) return { error: override };
+  const revision = (await loadResourceRevision(db, head.id))!;
+  const followersIri = await findFollowersIri(db, sender.id);
+  const targets =
+    override == null
+      ? documentTargets(revision.addressing, sender.iri)
+      : overrideTargets(
+          override.iris,
+          override.includeFollowers ? followersIri : null,
+          sender.iri,
+        );
+  const resolution = await resolveTargets(env, sender, targets, options);
+  return {
+    entry: {
+      activityId: request.activityId,
+      revisionId: head.id,
+      actorId: sender.id,
+      accountId: principal.accountId,
+      override:
+        requested == null
+          ? null
+          : {
+              resourceIds: [...requested.actorIds, ...requested.collectionIds],
+              includeFollowers: requested.includeFollowers,
+            },
+      destinations: groupDestinations(
+        resolution.recipients,
+        // The document is sent as it is, override or not.
+        documentAudience(revision.addressing, followersIri),
+      ),
+      collections: resolution.collections,
+      unresolved: mergeUnresolved(resolution.unresolved),
+    },
+  };
+}
+
+/**
  * Plans who a saved activity would be delivered to, from its addressing or an
  * override, and stores the plan, superseding the activity's pending one.  It
  * adds nothing to an outbox and schedules no delivery.  An activity that was
@@ -317,75 +401,16 @@ export async function planDelivery(
   request: PlanRequest,
   options: PlanOptions = {},
 ): Promise<PlanOutcome> {
-  const { db } = env;
-  const requested =
-    request.override == null ? null : lowercaseOverride(request.override);
-  const head = await readPlannableHead(db, request.activityId, options);
-  if (head == null) return failed(planError("activity_not_found"));
-  const activity = await toSendableActivity(env, env.rootOrigin, head.document);
-  if (activity == null) return failed(planError("unsendable_document"));
-  const senderResource = await db.query.resources.findFirst({
-    where: { iri: activity.actorId!.href, kind: "actor" },
-    columns: { id: true },
-  });
-  const sender = await findWritingActor(
-    db,
-    env.rootOrigin,
-    principal,
-    senderResource?.id ?? ("" as Uuid),
-    false,
-  );
-  if (isLocalWriteError(sender)) return failed(actorError(sender));
-  const dispatch = await findDispatchByActivity(db, request.activityId);
-  if (dispatch != null) {
-    return failed(planError("already_dispatched", dispatch.id));
-  }
-  const override =
-    requested == null
-      ? null
-      : await readOverride(env, sender, requested, options);
-  if (override != null && "code" in override) return failed(override);
-  const revision = (await loadResourceRevision(db, head.id))!;
-  const followersIri = await findFollowersIri(db, sender.id);
-  const targets =
-    override == null
-      ? documentTargets(revision.addressing, sender.iri)
-      : overrideTargets(
-          override.iris,
-          override.includeFollowers ? followersIri : null,
-          sender.iri,
-        );
   const { signal } = options;
   signal?.throwIfAborted();
-  const resolution = await resolveTargets(env, sender, targets, options);
-  // An abort during resolution may leave the resolution looking complete;
-  // nothing is stored once it is seen.
-  signal?.throwIfAborted();
-  return storePlan(
-    env,
-    principal,
-    {
-      activityId: request.activityId,
-      revisionId: head.id,
-      actorId: sender.id,
-      accountId: principal.accountId,
-      override:
-        requested == null
-          ? null
-          : {
-              resourceIds: [...requested.actorIds, ...requested.collectionIds],
-              includeFollowers: requested.includeFollowers,
-            },
-      destinations: groupDestinations(
-        resolution.recipients,
-        // The document is sent as it is, override or not.
-        documentAudience(revision.addressing, followersIri),
-      ),
-      collections: resolution.collections,
-      unresolved: mergeUnresolved(resolution.unresolved),
-    },
-    signal,
-  );
+  const prepared = await preparePlan(env, principal, request, options);
+  if ("error" in prepared) {
+    // Nothing is locked yet, so an abort seen by now is told rather than the
+    // refusal, as it is until the pending plan is held.
+    signal?.throwIfAborted();
+    return failed(prepared.error);
+  }
+  return storePlan(env, principal, prepared.entry, signal);
 }
 
 /**

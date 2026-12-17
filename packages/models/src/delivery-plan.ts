@@ -188,9 +188,10 @@ export interface InsertDeliveryPlanOptions<Refusal> {
    */
   readonly authorize?: (tx: Transaction) => Promise<Refusal | null>;
   /**
-   * Checked once the activity's pending plan is locked, before anything is
-   * written: an abort rolls the transaction back, and the returned promise
-   * rejects with the signal's reason.
+   * Checked once `authorize` has run, so that an aborted call is not told a
+   * refusal, and again once the activity's pending plan is locked, before
+   * anything is written: an abort rolls the transaction back, and the
+   * returned promise rejects with the signal's reason.
    */
   readonly signal?: AbortSignal | undefined;
 }
@@ -198,11 +199,11 @@ export interface InsertDeliveryPlanOptions<Refusal> {
 /**
  * Stores a plan with everything under it, superseding the activity's pending
  * plan, whoever made that one, unless the activity was sent.  It first runs
- * `authorize`, then locks the sending actor `FOR KEY SHARE` and the
- * activity's pending plan `FOR UPDATE`, in the order confirming a plan locks
- * them, checks `signal`, and then looks for the activity's dispatch, so that
- * a plan confirmed while this one was being made is seen rather than
- * superseded.
+ * `authorize` and checks `signal`, then locks the sending actor
+ * `FOR KEY SHARE` and the activity's pending plan `FOR UPDATE`, in the order
+ * confirming a plan locks them, checks `signal` again, and then looks for
+ * the activity's dispatch, so that a plan confirmed while this one was being
+ * made is seen rather than superseded.
  * @param db The database.
  * @param entry The plan and everything under it.
  * @param options The checks inside the transaction.
@@ -224,6 +225,8 @@ export async function insertDeliveryPlan<Refusal = never>(
   const { authorize, signal } = options;
   return await db.transaction(async (tx) => {
     const refused = (await authorize?.(tx)) ?? null;
+    // The signal may abort while `authorize` waits for its locks.
+    signal?.throwIfAborted();
     if (refused != null) return { refused };
     // Inserting the plan takes this lock for its foreign key anyway; taking
     // it first keeps the order of a confirm, which locks the actor row
