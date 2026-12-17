@@ -69,8 +69,9 @@ docker compose run --rm drfed drfed-account create \
   --email alice@example.com --name "Alice"
 ~~~~
 
-Run a single DrFed server per database; multiple server replicas are not
-supported.
+Run a single DrFed server per database.  DrFed is not yet designed for multiple
+server replicas, which can cause problems such as sending the same activity
+twice, so they are not recommended for now.
 
 [Configuration]: /manual/configuration
 
