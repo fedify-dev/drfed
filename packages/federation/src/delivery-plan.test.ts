@@ -61,6 +61,7 @@ import { Activity } from "@fedify/vocab";
 import { eq } from "drizzle-orm";
 
 import { withTemporaryDatabase } from "./harness.test.ts";
+import { OutboxRecorder } from "./outbox-recorder.test.ts";
 import {
   created,
   localActorId,
@@ -413,52 +414,6 @@ async function expandedRoot(body: string): Promise<Record<string, unknown>> {
 const waiting = (...deliveryIds: Uuid[]) => ({
   waitingDeliveries: new Set(deliveryIds),
 });
-
-type EnqueueOptions = Parameters<InProcessMessageQueue["enqueue"]>[1];
-
-const isOutboxMessage = (message: unknown): boolean =>
-  typeof message === "object" &&
-  message != null &&
-  (message as { type?: unknown }).type === "outbox";
-
-/**
- * A queue no worker takes from, which keeps the outbox messages it accepts and
- * refuses the first few it is given.
- */
-class OutboxRecorder extends InProcessMessageQueue {
-  readonly outbox: unknown[] = [];
-  #refusals: number;
-
-  constructor(refusals = 0) {
-    super();
-    this.#refusals = refusals;
-  }
-
-  #accept(messages: readonly unknown[]): void {
-    const outbox = messages.filter(isOutboxMessage);
-    if (outbox.length > 0 && this.#refusals > 0) {
-      this.#refusals -= 1;
-      throw new Error("The queue is unavailable.");
-    }
-    this.outbox.push(...outbox);
-  }
-
-  override async enqueue(
-    message: unknown,
-    options?: EnqueueOptions,
-  ): Promise<void> {
-    this.#accept([message]);
-    await super.enqueue(message, options);
-  }
-
-  override async enqueueMany(
-    messages: readonly unknown[],
-    options?: EnqueueOptions,
-  ): Promise<void> {
-    this.#accept(messages);
-    await super.enqueueMany(messages, options);
-  }
-}
 
 /** @returns The IRI and reason of each unresolved target of the plan. */
 const unresolvedTargets = async (db: Database, planId: Uuid) =>

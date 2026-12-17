@@ -172,9 +172,46 @@ interface Client {
   save(to: readonly string[], addressing?: Result): Promise<string>;
   readonly auth: RequestInit;
   readonly db: Database;
+  /** The outbox messages handed to its queue, which no worker takes from. */
+  readonly outbox: readonly unknown[];
 }
 
-async function client(harness: TestHarness): Promise<Client> {
+type EnqueueOptions = Parameters<InProcessMessageQueue["enqueue"]>[1];
+
+const isOutboxMessage = (message: unknown): boolean =>
+  typeof message === "object" &&
+  message != null &&
+  (message as { type?: unknown }).type === "outbox";
+
+/**
+ * A queue no worker takes from, which keeps the outbox messages it accepts.
+ * `@drfed/federation` has one of its own, but tests of another package cannot
+ * import its test files.
+ */
+class OutboxRecorder extends InProcessMessageQueue {
+  readonly outbox: unknown[] = [];
+
+  override async enqueue(
+    message: unknown,
+    options?: EnqueueOptions,
+  ): Promise<void> {
+    if (isOutboxMessage(message)) this.outbox.push(message);
+    await super.enqueue(message, options);
+  }
+
+  override async enqueueMany(
+    messages: readonly unknown[],
+    options?: EnqueueOptions,
+  ): Promise<void> {
+    this.outbox.push(...messages.filter(isOutboxMessage));
+    await super.enqueueMany(messages, options);
+  }
+}
+
+async function client(
+  harness: TestHarness,
+  outbox: readonly unknown[] = [],
+): Promise<Client> {
   const auth = await seedAuthenticatedLocalInstance(harness.db);
   await seedLocalActor(harness.db);
   await seedRemoteActor(harness.db);
@@ -214,16 +251,17 @@ async function client(harness: TestHarness): Promise<Client> {
     });
     return committed["commitLocalCreate"].resources[0].resource.id as string;
   };
-  return { request, run, mutate, save, auth, db: harness.db };
+  return { request, run, mutate, save, auth, db: harness.db, outbox };
 }
 
 async function withClient(run: (client: Client) => Promise<void>) {
+  const queue = new OutboxRecorder();
   await withTestHarness(
-    async (harness) => await run(await client(harness)),
+    async (harness) => await run(await client(harness, queue.outbox)),
     undefined,
     undefined,
     undefined,
-    { queue: new InProcessMessageQueue(), manuallyStartQueue: true },
+    { queue, manuallyStartQueue: true },
   );
 }
 
@@ -669,7 +707,7 @@ describe("activity delivery plans", () => {
   });
 
   it("sends a plan once", async () => {
-    await withClient(async ({ mutate, save, run }) => {
+    await withClient(async ({ mutate, save, run, outbox }) => {
       const activityId = await save([BOB, UNREACHABLE]);
       const plan = await mutate(PLAN, { activityId });
       assert.equal(
@@ -692,6 +730,8 @@ describe("activity delivery plans", () => {
         permanentlyFailed: 0,
         abandoned: 0,
       });
+      // Its one destination was handed to the queue.
+      assert.equal(outbox.length, 1);
       assert.equal(
         (await mutate(SEND, send(plan.id, key, true))).id,
         dispatch.id,
@@ -701,6 +741,8 @@ describe("activity delivery plans", () => {
         (await mutate(SEND, send(upperCased(plan.id), key, true))).id,
         dispatch.id,
       );
+      // Neither retry handed the destination to the queue again.
+      assert.equal(outbox.length, 1);
 
       for (const [input, mutation, code] of [
         [send(plan.id, uuidV7(), true), SEND, "plan_started"],

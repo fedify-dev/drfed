@@ -298,8 +298,10 @@ describe("delivery plans on PostgreSQL", () => {
         // aborts the new plan, and lets it go on.
         const { planning } = await env.db.transaction(async (tx) => {
           await lockDeliveryPlan(tx, first.id);
-          // Handled at once, so that waiting for the lock leaves no rejection
-          // unhandled.
+          // The plan's rejection and the assertion's result are both observed
+          // at once, so that a plan ending before it waits for the lock fails
+          // the assertion awaited below rather than leaving a rejection
+          // unhandled while the lock is polled.
           const rejected = assert.rejects(
             planDelivery(
               env,
@@ -309,6 +311,7 @@ describe("delivery plans on PostgreSQL", () => {
             ),
             (error) => error === reason,
           );
+          void rejected.catch(() => undefined);
           await waitUntilBlocked(env.db);
           controller.abort(reason);
           return { planning: rejected };
@@ -384,21 +387,37 @@ describe("delivery plans on PostgreSQL", () => {
       const plan = await planFor(env, await saveActivity(env));
       const keys = [uuidV7(), uuidV7()];
       const outcomes = await Promise.all(
-        [...keys, ...keys].map((key) => confirm(env, plan.id, key)),
+        [...keys, ...keys].map(async (key) => ({
+          key,
+          outcome: await confirm(env, plan.id, key),
+        })),
       );
       const dispatches = await env.db.query.activityDispatches.findMany();
       assert.equal(dispatches.length, 1);
-      for (const outcome of outcomes) {
-        if (outcome.ok) {
-          assert.equal(outcome.dispatch.id, dispatches[0]!.id);
-        } else {
-          assert.equal(outcome.error.code, "plan_started");
-        }
+      const [dispatch] = dispatches;
+      assert.ok(dispatch != null);
+      // The key the stored dispatch took won: both of its requests are
+      // answered with the dispatch and one of them reserved it, while both
+      // requests with the other key are told the plan has started.
+      const won = outcomes.filter(({ key }) => key === dispatch.idempotencyKey);
+      const lost = outcomes.filter(
+        ({ key }) => key !== dispatch.idempotencyKey,
+      );
+      assert.equal(won.length, 2);
+      for (const { outcome } of won) {
+        assert.ok(outcome.ok);
+        assert.equal(outcome.dispatch.id, dispatch.id);
       }
       assert.equal(
-        outcomes.filter((outcome) => outcome.ok && outcome.reserved).length,
+        won.filter(({ outcome }) => outcome.ok && outcome.reserved).length,
         1,
       );
+      assert.equal(lost.length, 2);
+      for (const { outcome } of lost) {
+        assert.ok(!outcome.ok);
+        assert.equal(outcome.error.code, "plan_started");
+        assert.equal(outcome.error.dispatchId, dispatch.id);
+      }
     });
   });
 

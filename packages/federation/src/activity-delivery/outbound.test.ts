@@ -40,6 +40,7 @@ import {
 } from "@fedify/vocab";
 
 import { withTemporaryDatabase } from "../harness.test.ts";
+import { OutboxRecorder } from "../outbox-recorder.test.ts";
 import { localActorId, seedLocalActor } from "../seed.test.ts";
 import { withInbox } from "./remote.test.ts";
 
@@ -369,14 +370,15 @@ it("notes when a delivery is handed to the message queue, and only then", async 
 it("keeps a delivery handed to the message queue when its note cannot be written", async () => {
   await withTemporaryDatabase(async (db) => {
     await seedLocalActor(db);
-    const { ctx } = await createDeliveringContext(db, {
-      queue: new InProcessMessageQueue(),
-    });
+    const queue = new OutboxRecorder();
+    const { ctx } = await createDeliveringContext(db, { queue });
+    let refused = false;
     // Only the note of the hand-over updates a delivery on this path.
     const refusing = new Proxy(db, {
       get(target, property) {
         if (property === "update") {
           return () => {
+            refused = true;
             throw new Error("The update was refused.");
           };
         }
@@ -388,5 +390,8 @@ it("keeps a delivery handed to the message queue when its note cannot be written
     const [delivery] = await findDeliveries(db);
     assert.equal(delivery?.status, "queued");
     assert.equal(delivery?.enqueued, null);
+    // The message was handed over before its note was refused.
+    assert.equal(queue.outbox.length, 1);
+    assert.ok(refused);
   });
 });
