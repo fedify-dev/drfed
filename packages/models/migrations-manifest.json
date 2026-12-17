@@ -128,6 +128,10 @@
     {
       "name": "20261125051505_revision_expansions",
       "sha256": "15d30fdb8b3d0db2d5ee3a37d93ddeb17350a48d433948d09522538d6ee369b8"
+    },
+    {
+      "name": "20261210181752_delivery_plans",
+      "sha256": "709709078764473c25a7f929cc5725179f449750895c79f383b2049aa2ec3609"
     }
   ]
 }

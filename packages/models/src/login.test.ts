@@ -38,7 +38,7 @@ let db: Database;
 beforeEach(async () => {
   client = new PGlite();
   await migrate({ credentials: { driver: "pglite", client } });
-  db = drizzle({ client, schema, relations });
+  db = drizzle({ client, relations });
   await db.insert(schema.accounts).values({
     id: accountId,
     email: "login@example.com",

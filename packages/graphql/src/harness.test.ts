@@ -14,9 +14,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import createFederation from "@drfed/federation";
-import { createYogaServer } from "@drfed/graphql";
+import { type YogaServerOptions, createYogaServer } from "@drfed/graphql";
 import type { ServerContext, UserContext } from "@drfed/graphql/builder";
-import { type Database, migrate, relations, schema } from "@drfed/models";
+import { type Database, migrate, relations } from "@drfed/models";
 import { PGlite } from "@electric-sql/pglite";
 import {
   type Federation,
@@ -148,7 +148,7 @@ export async function withTemporaryDatabase<T>(
   const client = new PGlite({ loadDataDir: await getDatabaseSnapshot() });
   try {
     await client.waitReady;
-    const db: Database = drizzle({ client, relations, schema });
+    const db: Database = drizzle({ client, relations });
     // oxlint-disable-next-line promise/prefer-await-to-callbacks
     return await callback(db);
   } finally {
@@ -187,6 +187,9 @@ export async function withTemporaryDatabase<T>(
  *                   a development-style deployment.
  * @param emailFrom The address login mail is sent from.  Left unset by
  *                  default, so that the derived one is exercised.
+ * @param options The queue and authenticated document loader of the
+ *                federation, and the shutdown signal and operation tracker
+ *                of the Yoga server.
  * @returns The callback's resolved value.
  */
 export async function withTestHarness<T>(
@@ -195,10 +198,15 @@ export async function withTestHarness<T>(
   rootOrigin: URL = new URL("https://drfed.org"),
   loginOrigins: ReadonlySet<string> = new Set(["https://drfed.test"]),
   emailFrom?: string,
-  federationOptions: Pick<FederationOptions<unknown>, "queue"> = {},
+  options: Pick<
+    FederationOptions<unknown>,
+    "queue" | "manuallyStartQueue" | "authenticatedDocumentLoaderFactory"
+  > &
+    Pick<YogaServerOptions, "shutdownSignal" | "trackOperation"> = {},
 ): Promise<Awaited<T>> {
   return await withTemporaryDatabase(async (db) => {
     const mailer = new MockTransport();
+    const { shutdownSignal, trackOperation, ...federationOptions } = options;
     const federation = await createFederation(db, {
       kv: new MemoryKvStore(),
       ...federationOptions,
@@ -208,6 +216,8 @@ export async function withTestHarness<T>(
       rootOrigin,
       loginOrigins,
       emailFrom,
+      shutdownSignal,
+      trackOperation,
     });
     const fetch: TestFetch = yoga.fetch.bind(yoga);
 

@@ -47,7 +47,7 @@ async function snapshot(
   await fixture.query(
     `INSERT INTO resource_revisions
       (id, resource_id, sequence, kind, capture, document, projection)
-     VALUES ($1, $2, $3::integer, 'snapshot', 'local', $4::json, 'partial')`,
+     VALUES ($1, $2, $3::integer, 'snapshot', 'local', $4::text::json, 'partial')`,
     [id, resourceId, String(sequence), document],
   );
   return id;
@@ -302,7 +302,7 @@ for (const backend of revisionBackends) {
         };
         await fixture.query(
           `INSERT INTO activities (id, type, actor_id, object_id, published, document)
-         VALUES ($1, 'Create', $2, $3, now(), $4::json)`,
+         VALUES ($1, 'Create', $2, $3, now(), $4::text::json)`,
           [activity, actorId, target, JSON.stringify(document)],
         );
         await fixture.query("DELETE FROM resources WHERE id=$1", [target]);

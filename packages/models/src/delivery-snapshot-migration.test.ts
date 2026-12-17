@@ -71,7 +71,7 @@ it("marks the deliveries linked before the upgrade that carried their stored act
         [id, iri],
       );
       await client.query(
-        "INSERT INTO activities (id, type, actor_id, published, document) VALUES ($1, 'Create', $2, now(), $3::json)",
+        "INSERT INTO activities (id, type, actor_id, published, document) VALUES ($1, 'Create', $2, now(), $3::text::json)",
         [id, actorId, document],
       );
       return id;
@@ -101,7 +101,7 @@ it("marks the deliveries linked before the upgrade that carried their stored act
       const id = uuidV7();
       await client.query(
         `INSERT INTO activity_deliveries (id, instance_id, direction, status, verification_result, inbox_url, activity_id, body, payload, completed)
-         VALUES ($1, $2, $3::activity_delivery_direction, CASE WHEN $3 = 'inbound' THEN 'received' ELSE 'sent' END::activity_delivery_status, CASE WHEN $3 = 'inbound' THEN 'verified' END::activity_delivery_verification_result, 'https://local.example/inbox', $4, CASE WHEN $3 = 'inbound' THEN '\\x'::bytea END, $5::jsonb, now())`,
+         VALUES ($1, $2, $3::activity_delivery_direction, CASE WHEN $3 = 'inbound' THEN 'received' ELSE 'sent' END::activity_delivery_status, CASE WHEN $3 = 'inbound' THEN 'verified' END::activity_delivery_verification_result, 'https://local.example/inbox', $4, CASE WHEN $3 = 'inbound' THEN '\\x'::bytea END, $5::text::jsonb, now())`,
         [id, instanceId, direction, linkedId, payload],
       );
       return id;

@@ -198,7 +198,7 @@ describe("findStrandedInstances()", () => {
     const client = new PGlite();
     try {
       await migrate({ credentials: { driver: "pglite", client } });
-      const db = drizzle({ client, relations, schema });
+      const db = drizzle({ client, relations });
       const rows = [
         // Reachable under the configured root origin.
         { host: "here.drfed.net", slug: "here", local: true },
@@ -258,7 +258,7 @@ it("records inbox requests only on the instance surface", async () => {
   const client = new PGlite();
   try {
     await migrate({ credentials: { driver: "pglite", client } });
-    const db = drizzle({ client, relations, schema });
+    const db = drizzle({ client, relations });
     const localId = uuid();
     await db.insert(schema.localInstances).values({
       id: localId,

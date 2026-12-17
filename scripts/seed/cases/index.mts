@@ -19,6 +19,7 @@ import { ACCESS_CASES } from "./access.mts";
 import { DEPTH_CASES } from "./depth.mts";
 import { DOCUMENT_CASES } from "./documents.mts";
 import { LINK_CASES } from "./links.mts";
+import { PLAN_CASES } from "./plans.mts";
 import { POLL_CASES } from "./polls.mts";
 import { SOURCE_CASES } from "./sources.mts";
 
@@ -30,4 +31,5 @@ export const CASES: readonly SeedCase[] = [
   ...LINK_CASES,
   ...DEPTH_CASES,
   ...POLL_CASES,
+  ...PLAN_CASES,
 ];

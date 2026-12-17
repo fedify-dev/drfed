@@ -396,7 +396,6 @@ describe("Mutation.createObject", () => {
     "expired",
     "deleted",
     "missing",
-    "malformed",
   ] as const) {
     it(`hides ${scenario} actors`, async () => {
       await withTestHarness(async ({ db, post }) => {
@@ -423,9 +422,7 @@ describe("Mutation.createObject", () => {
             ? remoteActorId
             : scenario === "missing"
               ? uuid()
-              : scenario === "malformed"
-                ? "bad"
-                : localActorId;
+              : localActorId;
         const body = await (
           await post(
             {
@@ -441,6 +438,26 @@ describe("Mutation.createObject", () => {
       });
     });
   }
+  it("refuses a malformed actor ID", async () => {
+    await withTestHarness(async ({ db, post }) => {
+      const auth = await seedAuthenticatedLocalInstance(db);
+      await seedLocalActor(db);
+      const body = await (
+        await post(
+          {
+            query: mutation,
+            variables: { ...variables, actor: globalId("Actor", "bad") },
+          },
+          auth,
+        )
+      ).json();
+      assert.deepEqual(
+        body.errors?.map(({ message }: { message: string }) => message),
+        ["Invalid ID."],
+      );
+      assert.equal(await db.$count(schema.objects), 0);
+    });
+  });
   for (const text of ["", " \n\t", "  Keep spacing  "]) {
     it(`normalizes optional text ${JSON.stringify(text)}`, async () => {
       await withTestHarness(async ({ db, post }) => {

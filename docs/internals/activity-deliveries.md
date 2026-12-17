@@ -143,7 +143,9 @@ each queued message carries the delivery it belongs to.  A delivery becomes
 `failed` while it is retried, and ends `permanently_failed`, or `abandoned`
 when Fedify measures it abandoned after its retries ran out.  A delivery Fedify
 returns from without sending to the inbox, or without enqueuing a message to
-it, is `permanently_failed` with no attempt, since Fedify makes none.  The
+it, is `permanently_failed` with no attempt, since Fedify makes none.  A
+message that could not be enqueued leaves its delivery `failed` with the error
+and no attempt, since nothing reached the inbox.  The
 queue is handed to Fedify as one without native retries, so that every retry
 follows Fedify's policy and is recorded.  Activity resources and delivery
 observations have separate lifetimes; see
@@ -154,6 +156,143 @@ U+0000; anything else a remote server sent stays in `rawBody` and
 `requestHeaders`, and in `payload` when `jsonb` can store it. `responseBody`
 exposes the sanitized `response_body` column described above. Deliveries are
 ordered by `created`.
+
+
+Delivery plans and dispatches
+-----------------------------
+
+Sending a saved activity takes two steps, so that the recipients are seen
+before anything leaves the server.
+[ADR 0001](../adr/0001-confirmed-delivery-plans.md) records why a plan is
+frozen and an activity is dispatched once.
+
+`planDelivery` reads the addressing of the activity's current revision, or an
+override of actors, collections, and followers for that plan only.  The
+caller says which override targets are unavailable; GraphQL refuses a resource
+the viewer may not read and a collection outside the resource lists of the
+sender's instance.  The override's targets are looked up with one bind
+parameter each, so an override that names more targets than the database
+driver sends in one query fails as `parameter_limit_exceeded`, and planning
+stores nothing.  DrFed sets no limit of its own, so the driver's limit
+applies as it is.  Stored
+actors and local collections are read from the database, and the rest is
+fetched with the sender's key.  Nothing fetched is stored.  A fetched document
+is read only up to 1 MiB of JSON text, since a debugging tool needs no more and
+processing it as JSON-LD costs about three seconds a 12 MiB collection; a
+larger one is unresolved as `limit_exceeded`.  Fedify has already received such
+a document, up to its own 16 MiB, before DrFed can refuse it.  One plan makes
+at most 64 collection requests and looks at most at 1,000 actors; what is left
+is recorded as unresolved with the reason.  A collection is read up to 1,000
+items: one with items, pages, or rows left after them is unresolved, and the
+members read before it stopped stay recipients.  A collection page named as a
+target gives its own items, and its `next` is not followed.  A collection that
+lists embedded items without an `id` is unresolved as `not_enumerable`, with
+their number in the error.  The plan keeps the revision, the destinations and
+their recipients, the collections traversed, and the unresolved targets, none
+of which changes afterwards.  Each named collection traversed keeps the
+recipients it reached, the distinct item IRIs it listed, and the `totalItems`
+its document declared, or none when the declared value is not an integer from 0
+to 2147483647, the largest a 32-bit column and a GraphQL `Int` hold; the two
+counts may differ in either direction, so both are kept as evidence, and a
+difference does not stop the plan from being sent.  Collections reached through
+a named one have no entry of their own.  An activity has at most one `pending`
+plan: a new one supersedes it.  The plan is stored in a transaction that checks
+the principal's permission to send as the actor again, locking the actor and
+permission rows, then locks the pending plan `FOR UPDATE`, as a confirmation
+locks them, and looks for a dispatch again, so that a permission revoked while
+the plan was resolved stores nothing, and an activity sent meanwhile fails as
+`already_dispatched` instead of leaving a plan nobody can send.  The caller
+passes `unreadableRevisions`, and an activity whose current revision the
+principal may not read fails as `activity_not_found` before its document is
+read.  When the `signal` the caller passes aborts before the plan is written,
+up to the moment that transaction holds the pending plan, `planDelivery`
+rejects with its reason and stores and supersedes nothing; an abort after that
+is the same as a lost response.  GraphQL passes the signal of the server's
+shutdown alone, so a plan whose request is cancelled, as when its client goes
+away, is still made and stored.  Such a plan supersedes one a retry stored
+before it, and sending the retry's plan then fails as `plan_superseded`.
+
+Each recipient is delivered through its shared inbox only when it declares
+one and the delivered document shows the receiving server that it is a
+recipient: the document names the actor in `to`, `cc`, or `audience`, or the
+actor was listed by the sender's followers collection and the document names
+that collection there.  A server receiving at a shared inbox finds whom the
+activity is for in those properties alone, since `bto` and `bcc` are removed
+before sending, so an actor named only blindly, reached through any other
+collection, or named only by an override goes to its own inbox, where the
+inbox itself names the recipient.  An override never makes a recipient
+visible; only the document does.  An actor reached several ways uses the
+shared inbox if any way is visible.  A stored local actor declares the shared
+inbox of its instance, as it does when served.  Only an HTTP(S) inbox is
+used, since an activity is delivered by an HTTP POST.  ActivityPub requires
+every actor to have its own inbox and makes the shared one optional, so an
+actor without an HTTP(S) inbox of its own is unresolved as `no_inbox` even
+when it declares a shared inbox.
+[ADR 0002](../adr/0002-bounded-recipient-resolution.md) records why recipients
+are resolved within these bounds and their inboxes chosen this way.
+
+`confirmDeliveryPlan` checks the author, the permission, and the status of the
+plan, in that order, then adds the activity to the sender's outbox and
+reserves a dispatch in one transaction.  An activity is dispatched once.  The
+same idempotency key for the same plan returns the existing dispatch, after
+checking the permission again.  Another account that may not read the plan,
+as the caller's `readablePlan` tells, gets `plan_not_found`, as for a plan
+that does not exist; one that may read it gets `not_plan_author`.  The author
+is checked for permission before the plan's status, so an author whose
+permission is gone learns that rather than the status.
+`cancelDeliveryPlan` checks in the same order, and checks the permission and
+cancels the plan in one transaction that takes the same locks, so that a
+permission revoked meanwhile cancels nothing.
+
+The activity is sent as Fedify serializes it, from the properties its
+vocabulary knows, so `toSendableActivity` first writes the expanded properties
+of the document's root back onto the parsed activity with Fedify's
+`withRawProperty`.  Fedify then publishes the properties it has no accessor
+for, and decodes the ones it knows together with the unknown properties of the
+objects they embed, at any depth.  What a receiving inbox reads means what the
+saved document means, without `bto` and `bcc`, but it is not the saved text:
+unknown properties are spelled with full IRIs, the `@context` is Fedify's, and
+known values are written Fedify's way, such as a time in UTC.  Three things
+are not sent: a term no context defines, which expands to a blank node
+identifier Fedify refuses as a property; a type Fedify does not know beside one
+it knows; and a property Fedify refuses to decode, which is logged under
+`["drfed", "federation", "delivery-plan"]` and sent as it was parsed.  The
+`payload` of a delivery holds the document that was sent.
+[ADR 0003](../adr/0003-sending-documents-through-fedify.md) records why.
+
+`deliverDispatch` records one delivery per destination, under a lock of the
+destination, and hands it to the queue or sends it.  It is called once, for a
+reservation that answered `reserved: true`: a `queued` or `failed` delivery is
+handed over again under the same record so that recovery can reuse it, and
+overlapping calls for one dispatch would enqueue it more than once.  The
+status of a destination is that of its latest delivery.  A delivery is
+recorded as `queued` before its message is enqueued, and `enqueued` is set once
+the queue has it; `countDestinationDeliveries` counts a `queued` delivery
+without `enqueued` as `reserved`, like a destination without a delivery, since
+no hand-over is recorded for it.  Either the process stopped before enqueuing
+it, or writing `enqueued` failed after enqueuing it, which `noteEnqueued` only
+logs; then the message is in the queue, and the destination counts as
+`reserved` until an attempt ends.  Recovery reads the queue, not `enqueued`, so
+this alone does not hand the message over twice.  `recoverDispatches` runs at
+startup and tries to hand over again, under the same delivery, destinations
+without a delivery and those whose latest delivery is `queued` or `failed` with
+no message waiting in the outbox queue.  A hand-over that fails is logged, and
+the server starts anyway, leaving the destination for the next start.
+`listWaitingDeliveries` reads the
+deliveries waiting in the table of `@fedify/postgres`'s queue; the in-process
+queue of PGlite holds none after a restart.  That queue deletes a message
+before handling it, so the server reads the table and recovers before its
+outbox worker starts; this relies on a single server per database.  The worker
+starts only once the server listens, because deliveries to its own instances
+and the key fetches of remote inboxes need it.  A delivery whose worker stopped
+after sending and before settling it is sent again.
+[ADR 0004](../adr/0004-delivery-records-before-the-queue.md) records why a
+delivery is recorded before the queue takes it and why recovery reads the
+queue table.
+
+The document is sent from the revision the plan kept, without `bto` and `bcc`.
+To see what was sent, read `ActivityDelivery.payload` of the destination, not
+the revision, since the two are spelled differently.
 
 The [inbox persistence path](inbox-persistence.md) stores accepted resources.
 A delivery link alone does not prove that its payload matches a retained

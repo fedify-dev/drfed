@@ -54,7 +54,7 @@ it("backfills local outbox chronology and preserves other collection positions",
         ),
     );
     await migrateBaseline(drizzle({ client }), { migrationsFolder: baseline });
-    const db = drizzle({ client, schema, relations });
+    const db = drizzle({ client, relations });
     const instanceId = uuidV7();
     await client.query("INSERT INTO instances (id, host) VALUES ($1, $2)", [
       instanceId,

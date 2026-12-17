@@ -84,11 +84,11 @@ async function receivedPair(fixture: RevisionFixture, fetched = true) {
     [actorId, remoteId],
   );
   await fixture.query(
-    "INSERT INTO activities (id,type,actor_id,object_id,published,document) VALUES ($1,'Create',$2,$3,now(),$4::json)",
+    "INSERT INTO activities (id,type,actor_id,object_id,published,document) VALUES ($1,'Create',$2,$3,now(),$4::text::json)",
     [activityId, actorId, objectId, JSON.stringify(activityDocument)],
   );
   await fixture.query(
-    "INSERT INTO objects (id,type,actor_id,activity_id,content_html,fetched,document) VALUES ($1,'Note',$2,$3,'private original',$4::boolean,$5::json)",
+    "INSERT INTO objects (id,type,actor_id,activity_id,content_html,fetched,document) VALUES ($1,'Note',$2,$3,'private original',$4::boolean,$5::text::json)",
     [objectId, actorId, activityId, fetched, JSON.stringify(objectDocument)],
   );
   const revisions = await fixture.db.transaction(async (tx) => ({
@@ -242,7 +242,7 @@ for (const backend of revisionBackends) {
           [laterId, laterIri],
         );
         await fixture.query(
-          "INSERT INTO activities (id,type,actor_id,object_id,published,document) VALUES ($1,'Create',$2,$3,now(),$4::json)",
+          "INSERT INTO activities (id,type,actor_id,object_id,published,document) VALUES ($1,'Create',$2,$3,now(),$4::text::json)",
           [laterId, pair.actorId, pair.objectId, JSON.stringify(laterDocument)],
         );
         await fixture.db.transaction((tx) =>

@@ -35,6 +35,8 @@ import {
   SendActivityError,
 } from "@fedify/fedify";
 import { getLogger } from "@logtape/logtape";
+import { sql } from "drizzle-orm";
+import { jsonb, pgTable } from "drizzle-orm/pg-core";
 
 import {
   type ObservedResponse,
@@ -559,6 +561,43 @@ function observeQueue(
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
+}
+
+/**
+ * The deliveries whose outbox message waits in the table of a
+ * `PostgresMessageQueue` from `@fedify/postgres`.
+ *
+ * This relies on how `@fedify/postgres` 2.5 keeps messages: one row per
+ * message, delayed retries included, with the message as a JSON object in the
+ * `message` column of the table the queue was named, and the row deleted in
+ * its own statement before the handler runs.  Read it before any worker of
+ * the queue starts, so that every row is a message nobody has taken.
+ *
+ * When that changes, it fails in one of two ways.  A missing table or column
+ * throws, so the server does not start.  A changed message format yields an
+ * empty set without an error, so recovery hands the waiting deliveries over
+ * again and remote inboxes receive them twice; a test that enqueues through
+ * the real queue catches that when `@fedify/postgres` is upgraded.
+ * @param db The database the queue keeps its table in.
+ * @param tableName The table the queue was given.
+ * @returns The IDs of the deliveries whose message waits.
+ */
+export async function listWaitingDeliveries(
+  db: Database,
+  tableName: string,
+): Promise<ReadonlySet<Uuid>> {
+  const queue = pgTable(tableName, { message: jsonb().notNull() });
+  const rows = await db
+    .selectDistinct({
+      deliveryId: sql<unknown>`${queue.message} ->> ${DELIVERY_ID}::text`,
+    })
+    .from(queue)
+    .where(sql`${queue.message} ->> 'type' = 'outbox'`);
+  return new Set(
+    rows.flatMap(({ deliveryId }) =>
+      validateUuid(deliveryId) ? [deliveryId] : [],
+    ),
+  );
 }
 
 /**

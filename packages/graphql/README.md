@@ -189,6 +189,46 @@ For shutdown integration when embedding Yoga, see
 [runtime ownership](#runtime-ownership).
 
 
+Sending activities
+------------------
+
+`planActivityDelivery` returns who a saved activity would be delivered to,
+without sending anything.  A plan is stored even when its request is
+cancelled; only the server shutting down before then stores and supersedes
+nothing.  A recipient's destination is its shared inbox,
+with `viaSharedInbox`, only when the sent document names the recipient, or the
+sender's followers collection that listed it, in `to`, `cc`, or `audience`;
+otherwise it is the recipient's own inbox.  Each of its `resolvedCollections`
+shows `itemCount`, the items the collection listed, next to
+`declaredTotalItems`, the `totalItems` it declared, since the two may differ.
+`sendActivity` sends a `pending` plan once, taking an `idempotencyKey` that
+makes a retry safe and `proceedWithResolvedSubset` when the plan has unresolved
+targets, and `cancelActivityDeliveryPlan` cancels it.  A retry with the same
+key returns the dispatch and hands nothing over; the server tries to hand over
+what the first request did not when it next starts, and logs a hand-over that
+fails then, leaving it for the start after.  Failures are
+`ActivityDeliveryFailure`, whose `code` tells them apart.
+`ActivityDispatch.deliveryCounts` counts the destinations by the status of
+their latest delivery.  A destination whose latest delivery is `queued` with
+no `enqueued` time has no recorded hand-over to the queue, so it counts as
+`reserved`, like one without a delivery.  Either the server stopped before
+enqueuing it, or it enqueued it but could not record when; then the message is
+in the queue, and the destination counts as `reserved` until an attempt ends.
+`Resource.deliveryPlans` and
+`Resource.dispatch` read them back.  Only members of the sending actor's
+instance and site administrators read plans and dispatches, which hold blind
+recipients, and only the account that made a plan may send or cancel it.  A
+plan the viewer may not read fails as `plan_not_found`, like one that does not
+exist, and an activity whose current revision the viewer may not read fails as
+`activity_not_found`. An override takes stored actors the viewer may read and
+collections from the resource lists of the sending actor's instance; anything
+else fails as `override_target_unavailable`.  An override that names more
+targets than the database driver can look up at once fails as
+`parameter_limit_exceeded`, and no plan is stored.  Sending checks again that
+the plan's author may send as its actor, even for a retry with the same
+`idempotencyKey`.
+
+
 Activity deliveries
 -------------------
 

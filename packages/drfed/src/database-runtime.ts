@@ -24,7 +24,6 @@ import {
   preparePgliteDatabase,
   preparePostgresDatabase,
   relations,
-  schema,
 } from "@drfed/models";
 import type { PGlite } from "@electric-sql/pglite";
 import { getLogger } from "@logtape/logtape";
@@ -82,7 +81,6 @@ export async function openDatabaseRuntime(
       db: drizzlePglite({
         client,
         relations,
-        schema,
         logger: privateKeySafeLogger(),
       }),
     };
@@ -151,7 +149,6 @@ export async function openDatabaseRuntime(
     db: drizzlePostgres({
       client,
       relations,
-      schema,
       logger: privateKeySafeLogger(),
     }),
   };

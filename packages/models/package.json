@@ -94,6 +94,10 @@
       "types": "./dist/activity-delivery.d.mts",
       "default": "./dist/activity-delivery.mjs"
     },
+    "./delivery-plan": {
+      "types": "./dist/delivery-plan.d.mts",
+      "default": "./dist/delivery-plan.mjs"
+    },
     "./instance": {
       "types": "./dist/instance.d.mts",
       "default": "./dist/instance.mjs"
@@ -156,6 +160,7 @@
       "src/key.ts",
       "src/activity-delivery.ts",
       "src/instance.ts",
+      "src/delivery-plan.ts",
       "src/text.ts",
       "src/migration-manifest.ts",
       "src/migration-state.ts",
@@ -179,7 +184,7 @@
   "devDependencies": {
     "@logtape/testing-node": "catalog:",
     "@types/node": "catalog:",
-    "drizzle-kit": "1.0.0-beta.22",
+    "drizzle-kit": "1.0.0-rc.6",
     "tsdown": "catalog:",
     "typescript": "catalog:"
   },
