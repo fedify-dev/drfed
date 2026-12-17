@@ -13,3 +13,5 @@ what might lead us to revisit it.
     through Fedify
  -  [ADR 0004](./0004-delivery-records-before-the-queue.md): Delivery records
     before the queue
+ -  [ADR 0005](./0005-raw-json-editor-diagnostics.md): Parsing and diagnostics
+    of the raw JSON editor
