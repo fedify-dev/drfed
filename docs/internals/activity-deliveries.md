@@ -163,6 +163,8 @@ Delivery plans and dispatches
 
 Sending a saved activity takes two steps, so that the recipients are seen
 before anything leaves the server.
+[ADR 0001](../adr/0001-confirmed-delivery-plans.md) records why a plan is
+frozen and an activity is dispatched once.
 
 `planDelivery` reads the addressing of the activity's current revision, or an
 override of actors, collections, and followers for that plan only.  The
@@ -226,6 +228,8 @@ used, since an activity is delivered by an HTTP POST.  ActivityPub requires
 every actor to have its own inbox and makes the shared one optional, so an
 actor without an HTTP(S) inbox of its own is unresolved as `no_inbox` even
 when it declares a shared inbox.
+[ADR 0002](../adr/0002-bounded-recipient-resolution.md) records why recipients
+are resolved within these bounds and their inboxes chosen this way.
 
 `confirmDeliveryPlan` checks the author, the permission, and the status of the
 plan, in that order, then adds the activity to the sender's outbox and
@@ -254,6 +258,7 @@ identifier Fedify refuses as a property; a type Fedify does not know beside one
 it knows; and a property Fedify refuses to decode, which is logged under
 `["drfed", "federation", "delivery-plan"]` and sent as it was parsed.  The
 `payload` of a delivery holds the document that was sent.
+[ADR 0003](../adr/0003-sending-documents-through-fedify.md) records why.
 
 `deliverDispatch` records one delivery per destination, under a lock of the
 destination, and hands it to the queue or sends it.  It is called once, for a
@@ -281,6 +286,9 @@ outbox worker starts; this relies on a single server per database.  The worker
 starts only once the server listens, because deliveries to its own instances
 and the key fetches of remote inboxes need it.  A delivery whose worker stopped
 after sending and before settling it is sent again.
+[ADR 0004](../adr/0004-delivery-records-before-the-queue.md) records why a
+delivery is recorded before the queue takes it and why recovery reads the
+queue table.
 
 The document is sent from the revision the plan kept, without `bto` and `bcc`.
 To see what was sent, read `ActivityDelivery.payload` of the destination, not
