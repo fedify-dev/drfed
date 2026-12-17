@@ -359,9 +359,11 @@ const ActivityDeliveryRef = builder.drizzleNode("activityDeliveries", {
       nullable: true,
       description:
         "Outbound: when the delivery was handed to the message queue.  " +
-        "Null for a delivery sent without a queue, and for one recorded " +
-        "but not handed over yet, which `ActivityDispatch.deliveryCounts` " +
-        "counts as `reserved` while it is `queued`.",
+        "Null for a delivery sent without a queue, and for one whose " +
+        "hand-over is not recorded: the server stopped before enqueuing " +
+        "it, or enqueued it but could not record when.  " +
+        "`ActivityDispatch.deliveryCounts` counts a `queued` delivery " +
+        "without it as `reserved`.",
     }),
   }),
 });

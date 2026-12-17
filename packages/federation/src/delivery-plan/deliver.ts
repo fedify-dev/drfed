@@ -126,7 +126,7 @@ async function deliverDestinations(
  * with `reserved: true`.  A destination whose delivery is still `queued` or
  * `failed` is handed over again under the same record, so that recovery can
  * reuse it; calls that overlap for one dispatch therefore enqueue the same
- * delivery more than once.  What a call leaves undone is taken over by
+ * delivery more than once.  What a call leaves undone is tried again by
  * `recoverDispatches()` at the next start.
  * @throws {AggregateError} When any destination could not be handed over or,
  *                          without a message queue, delivered.

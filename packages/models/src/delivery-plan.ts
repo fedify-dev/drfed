@@ -499,8 +499,10 @@ export async function listRecoverableDestinations(
 /** Destinations counted by the status of their latest delivery. */
 export interface DeliveryCounts {
   /**
-   * Not handed to the delivery path yet: no delivery is recorded, or the
-   * latest one is `queued` and was never handed to the message queue.
+   * No hand-over to the message queue is recorded: no delivery is recorded,
+   * or the latest one is `queued` without `enqueued`.  The message of such a
+   * delivery may still be in the queue, when writing `enqueued` failed after
+   * enqueuing it.
    */
   readonly reserved: number;
   /** Handed to the message queue and waiting there. */
@@ -522,11 +524,14 @@ const COUNT_KEYS = {
 /**
  * Counts the destinations of a plan by the status of their latest delivery.
  *
- * A delivery is recorded as `queued` before its message is enqueued, so a
- * process that stops in between leaves a `queued` delivery nothing will
- * carry out until recovery hands it over.  Such a destination counts as
- * `reserved`, like one without a delivery, and as `queued` only once
- * `enqueued` is set.
+ * A delivery is recorded as `queued` before its message is enqueued, and
+ * `enqueued` is written once the queue has it.  A `queued` delivery without
+ * `enqueued` counts as `reserved`, like a destination without a delivery,
+ * since no hand-over is recorded for it: a process stopped in between, or
+ * writing `enqueued` failed, in which case the message is in the queue and
+ * the destination counts as `reserved` until an attempt ends.  Recovery
+ * reads the queue, not `enqueued`, so it does not hand such a message over
+ * again.
  * @returns The counts, adding up to the number of destinations.
  */
 export async function countDestinationDeliveries(

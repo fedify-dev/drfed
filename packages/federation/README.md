@@ -114,11 +114,11 @@ or `audience`, and through its own inbox otherwise.  The activity is sent
 with the extension properties of its document, which
 `withExtensionProperties()` writes back onto the parsed activity, since
 Fedify serializes only what its vocabulary knows; they arrive with the same
-meaning, spelled with full IRIs.  A process that stopped
-midway is resumed by
-`recoverDispatches()`, given the deliveries whose message still waits in the
-queue, as `listWaitingDeliveries()` reads them, before the outbox worker
-starts.  See [activity delivery internals].
+meaning, spelled with full IRIs.  What a process that stopped midway left
+undone is handed over again by `recoverDispatches()`, given the deliveries
+whose message still waits in the queue, as `listWaitingDeliveries()` reads
+them, before the outbox worker starts; a hand-over that fails is logged and
+left for the next start.  See [activity delivery internals].
 
 
 Received activities

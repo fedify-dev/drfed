@@ -36,8 +36,8 @@ const MESSAGES = {
   not_plan_author: "Only the account that made the plan may use it.",
   plan_canceled: "The plan was canceled.",
   plan_superseded: "A newer plan of the activity superseded this one.",
-  plan_started: "The plan was already sent.",
-  already_dispatched: "The activity was already sent.",
+  plan_started: "The plan was already confirmed.",
+  already_dispatched: "The activity already has a dispatch.",
   idempotency_key_reused: "The idempotency key was used for another plan.",
   unresolved_targets:
     "The plan has unresolved targets; confirm sending to the resolved subset.",

@@ -95,7 +95,12 @@ const PlanStatus = builder.enumType("ActivityDeliveryPlanStatus", {
     pending: { description: "It may be sent or canceled." },
     canceled: { description: "Its author canceled it." },
     superseded: { description: "A newer plan of the activity replaced it." },
-    started: { description: "It was sent; `dispatch` is the reservation." },
+    started: {
+      description:
+        "It was confirmed and its dispatch reserved, which does not mean " +
+        "that delivery has begun; see `deliveryCounts` of `dispatch` for " +
+        "its progress.",
+    },
   } satisfies Record<
     (typeof deliveryPlanStatusEnum.enumValues)[number],
     object
@@ -180,11 +185,12 @@ const FailureCode = builder.enumType("ActivityDeliveryFailureCode", {
       description: "A newer plan of the activity replaced this one.",
     },
     plan_started: {
-      description: "The plan was already sent; see `dispatch`.",
+      description: "The plan was already confirmed; see `dispatch`.",
     },
     already_dispatched: {
       description:
-        "The activity was already sent, which it can be once; see `dispatch`.",
+        "The activity already has a dispatch, of which it can have one; see " +
+        "`dispatch`.",
     },
     idempotency_key_reused: {
       description: "The idempotency key was used for another plan.",
@@ -457,9 +463,11 @@ DeliveryCountsRef.implement({
   fields: (t) => ({
     reserved: t.exposeInt("reserved", {
       description:
-        "Not handed over yet: no delivery is recorded, or the latest one is " +
-        "`queued` and its `enqueued` is null, as a server that stopped " +
-        "before enqueuing it leaves it.",
+        "No hand-over to the message queue is recorded: no delivery is " +
+        "recorded, or the latest one is `queued` and its `enqueued` is " +
+        "null.  Either the server stopped before enqueuing it, or it was " +
+        "enqueued but writing `enqueued` failed; then the message is in the " +
+        "queue, and the destination counts here until an attempt ends.",
     }),
     queued: t.exposeInt("queued", {
       description:
@@ -760,8 +768,9 @@ builder.mutationFields((t) => ({
       "Adds the activity of a pending plan to the sender's outbox and " +
       "delivers it to the plan's destinations.  An activity is sent once.  " +
       "A retry with the same `idempotencyKey` returns the dispatch and " +
-      "hands nothing over; what the first request did not hand over is " +
-      "handed over when the server next starts.",
+      "hands nothing over; the server tries to hand over what the first " +
+      "request did not when it next starts, and logs a hand-over that " +
+      "fails then, leaving it for the start after.",
     authScopes: { authenticated: true },
     args: { input: t.arg({ type: SendInput, required: true }) },
     resolve: async (_, { input }, ctx) => {
@@ -785,8 +794,8 @@ builder.mutationFields((t) => ({
         try {
           await deliverDispatch(env, outcome.dispatch.id);
         } catch (error) {
-          // The reservation is committed; startup recovery takes over what
-          // was not handed over.
+          // The reservation is committed; startup recovery tries to hand
+          // over what was not.
           logger.error("Failed to deliver dispatch {dispatchId}: {error}", {
             dispatchId: outcome.dispatch.id,
             error,

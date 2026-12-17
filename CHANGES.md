@@ -51,8 +51,10 @@ To be released.
     configured listen address still takes precedence.
     [[#135], [#167] by ChanHaeng Lee\]
  -  The server now delivers through a message queue that retries failed
-    deliveries, kept in PostgreSQL when it is used, and resumes at startup the
-    sends a stopped server left unfinished. [[#196], [#212] by ChanHaeng Lee\]
+    deliveries, kept in PostgreSQL when it is used, and tries at each start to
+    hand over again the sends a stopped server left unfinished; one that fails
+    again is logged and left for the next start.
+    [[#196], [#212] by ChanHaeng Lee\]
 
 [#134]: https://github.com/fedify-dev/drfed/issues/134
 [#135]: https://github.com/fedify-dev/drfed/issues/135
@@ -128,13 +130,17 @@ To be released.
     between them is visible. Sending takes an
     `idempotencyKey`, happens once per activity, and returns an
     `ActivityDispatch` with the number of destinations by delivery status;
-    a delivery recorded but not yet handed to the queue counts as `reserved`,
-    and `ActivityDelivery.enqueued` tells when it was handed over.
+    a delivery whose hand-over to the queue is not recorded counts as
+    `reserved`, even if the queue has it, and `ActivityDelivery.enqueued`
+    tells when it was handed over.
     An activity or a plan the viewer may not read fails as one that does not
     exist. Extension properties are sent with the meaning they were saved
     with, on the activity and on what it embeds, spelled with full IRIs under
     Fedify's `@context`; a term no context defines and a type Fedify does not
-    know are not sent. `ActivityDelivery.payload` holds the document that
+    know are not sent. When the document cannot be expanded offline, no
+    extension property is sent, and a property Fedify refuses is sent only as
+    Fedify parsed it, so one Fedify does not know is left out; both are logged
+    as warnings. `ActivityDelivery.payload` holds the document that
     was. [[#196], [#212] by ChanHaeng Lee\]
  -  Added `previewLocalCreate` and `commitLocalCreate` to save new local
     resources without sending them: an object alone, an activity, or an

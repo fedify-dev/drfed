@@ -13,11 +13,15 @@ links:
     between them is visible. Sending takes an
     `idempotencyKey`, happens once per activity, and returns an
     `ActivityDispatch` with the number of destinations by delivery status;
-    a delivery recorded but not yet handed to the queue counts as `reserved`,
-    and `ActivityDelivery.enqueued` tells when it was handed over.
+    a delivery whose hand-over to the queue is not recorded counts as
+    `reserved`, even if the queue has it, and `ActivityDelivery.enqueued`
+    tells when it was handed over.
     An activity or a plan the viewer may not read fails as one that does not
     exist. Extension properties are sent with the meaning they were saved
     with, on the activity and on what it embeds, spelled with full IRIs under
     Fedify's `@context`; a term no context defines and a type Fedify does not
-    know are not sent. `ActivityDelivery.payload` holds the document that
+    know are not sent. When the document cannot be expanded offline, no
+    extension property is sent, and a property Fedify refuses is sent only as
+    Fedify parsed it, so one Fedify does not know is left out; both are logged
+    as warnings. `ActivityDelivery.payload` holds the document that
     was. [[#196], [#212] by ChanHaeng Lee]

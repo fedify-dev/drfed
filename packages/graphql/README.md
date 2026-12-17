@@ -204,13 +204,17 @@ shows `itemCount`, the items the collection listed, next to
 `sendActivity` sends a `pending` plan once, taking an `idempotencyKey` that
 makes a retry safe and `proceedWithResolvedSubset` when the plan has unresolved
 targets, and `cancelActivityDeliveryPlan` cancels it.  A retry with the same
-key returns the dispatch and hands nothing over; what the first request did not
-hand over is handed over when the server next starts.  Failures are
+key returns the dispatch and hands nothing over; the server tries to hand over
+what the first request did not when it next starts, and logs a hand-over that
+fails then, leaving it for the start after.  Failures are
 `ActivityDeliveryFailure`, whose `code` tells them apart.
 `ActivityDispatch.deliveryCounts` counts the destinations by the status of
 their latest delivery.  A destination whose latest delivery is `queued` with
-no `enqueued` time was recorded but never handed to the queue, so it counts as
-`reserved`, like one without a delivery.  `Resource.deliveryPlans` and
+no `enqueued` time has no recorded hand-over to the queue, so it counts as
+`reserved`, like one without a delivery.  Either the server stopped before
+enqueuing it, or it enqueued it but could not record when; then the message is
+in the queue, and the destination counts as `reserved` until an attempt ends.
+`Resource.deliveryPlans` and
 `Resource.dispatch` read them back.  Only members of the sending actor's
 instance and site administrators read plans and dispatches, which hold blind
 recipients, and only the account that made a plan may send or cancel it.  A

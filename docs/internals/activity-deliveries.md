@@ -264,10 +264,16 @@ status of a destination is that of its latest delivery.  A delivery is
 recorded as `queued` before its message is enqueued, and `enqueued` is set once
 the queue has it; `countDestinationDeliveries` counts a `queued` delivery
 without `enqueued` as `reserved`, like a destination without a delivery, since
-nothing will carry it out until it is handed over again.  `recoverDispatches`
-runs at startup and hands over again, under the same delivery, destinations
+no hand-over is recorded for it.  Either the process stopped before enqueuing
+it, or writing `enqueued` failed after enqueuing it, which `noteEnqueued` only
+logs; then the message is in the queue, and the destination counts as
+`reserved` until an attempt ends.  Recovery reads the queue, not `enqueued`, so
+this alone does not hand the message over twice.  `recoverDispatches` runs at
+startup and tries to hand over again, under the same delivery, destinations
 without a delivery and those whose latest delivery is `queued` or `failed` with
-no message waiting in the outbox queue.  `listWaitingDeliveries` reads the
+no message waiting in the outbox queue.  A hand-over that fails is logged, and
+the server starts anyway, leaving the destination for the next start.
+`listWaitingDeliveries` reads the
 deliveries waiting in the table of `@fedify/postgres`'s queue; the in-process
 queue of PGlite holds none after a restart.  That queue deletes a message
 before handling it, so the server reads the table and recovers before its
