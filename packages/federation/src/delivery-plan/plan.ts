@@ -22,10 +22,7 @@ import {
   findDispatchByActivity,
   insertDeliveryPlan,
 } from "@drfed/models/delivery-plan";
-import {
-  loadCurrentResourceRevision,
-  loadResourceRevision,
-} from "@drfed/models/resource-revision";
+import { loadCurrentResourceRevision } from "@drfed/models/resource-revision";
 import { type Uuid, areUuidsEqual, validateUuid } from "@drfed/models/uuid";
 import { Activity } from "@fedify/vocab";
 import { getLogger } from "@logtape/logtape";
@@ -343,11 +340,10 @@ async function preparePlan(
       ? null
       : await readOverride(env, sender, requested, options);
   if (override != null && "code" in override) return { error: override };
-  const revision = (await loadResourceRevision(db, head.id))!;
   const followersIri = await findFollowersIri(db, sender.id);
   const targets =
     override == null
-      ? documentTargets(revision.addressing, sender.iri)
+      ? documentTargets(head.addressing, sender.iri)
       : overrideTargets(
           override.iris,
           override.includeFollowers ? followersIri : null,
@@ -370,7 +366,7 @@ async function preparePlan(
       destinations: groupDestinations(
         resolution.recipients,
         // The document is sent as it is, override or not.
-        documentAudience(revision.addressing, followersIri),
+        documentAudience(head.addressing, followersIri),
       ),
       collections: resolution.collections,
       unresolved: mergeUnresolved(resolution.unresolved),
@@ -414,7 +410,10 @@ export async function planDelivery(
 }
 
 /**
- * Cancels a pending plan of the principal's.
+ * Cancels a pending plan of the principal's.  The principal's permission to
+ * send as the plan's actor is checked with its rows locked, in the
+ * transaction that cancels the plan, so that a permission revoked meanwhile
+ * cancels nothing.
  * @param env The environment.
  * @param principal Who cancels it.
  * @param planId The plan.
@@ -433,25 +432,34 @@ export async function cancelDeliveryPlan(
   if (plan == null) return failed(planError("plan_not_found"));
   const refused = await authorError(plan, principal, options);
   if (refused != null) return failed(refused);
-  const sender = await findWritingActor(
-    db,
-    env.rootOrigin,
-    principal,
-    plan.actorId,
-    false,
-  );
-  if (isLocalWriteError(sender)) return failed(actorError(sender));
-  const canceled = await closeDeliveryPlan(db, planId, "canceled");
-  const current = (await findDeliveryPlan(db, planId))!;
-  if (canceled) return { ok: true, plan: current };
-  const dispatch =
-    current.status === "started"
-      ? await findDispatchByActivity(db, current.activityId)
-      : null;
-  return failed(
-    statusError(
-      current.status as Exclude<typeof current.status, "pending">,
-      dispatch?.id,
-    ),
-  );
+  try {
+    return await db.transaction(async (tx): Promise<PlanOutcome> => {
+      // Locks the actor and permission rows before the plan, in the order a
+      // confirm takes them, and refuses before telling the plan's status.
+      const sender = await findWritingActor(
+        tx,
+        env.rootOrigin,
+        principal,
+        plan.actorId,
+        true,
+      );
+      if (isLocalWriteError(sender)) return failed(actorError(sender));
+      const canceled = await closeDeliveryPlan(tx, plan.id, "canceled");
+      const current = (await findDeliveryPlan(tx, plan.id))!;
+      if (canceled) return { ok: true, plan: current };
+      const dispatch =
+        current.status === "started"
+          ? await findDispatchByActivity(tx, current.activityId)
+          : null;
+      return failed(
+        statusError(
+          current.status as Exclude<typeof current.status, "pending">,
+          dispatch?.id,
+        ),
+      );
+    });
+  } catch (error) {
+    if (isDeadlock(error)) return failed(planError("concurrent_write"));
+    throw error;
+  }
 }

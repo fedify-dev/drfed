@@ -24,6 +24,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import createFederation from "@drfed/federation";
 import {
   type DeliveryPlanEnvironment,
+  cancelDeliveryPlan,
   confirmDeliveryPlan,
   deliverDispatch,
   listWaitingDeliveries,
@@ -45,7 +46,7 @@ import { PUBLIC_IRI } from "@drfed/models/resource";
 import { type Uuid, uuidV7 } from "@drfed/models/uuid";
 import { InProcessMessageQueue, MemoryKvStore } from "@fedify/fedify";
 import { describe, it } from "@logtape/testing-node/autoload";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { jsonb, pgTable } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
@@ -318,6 +319,40 @@ describe("delivery plans on PostgreSQL", () => {
         assert.deepEqual(
           plans.map(({ id, status }) => [id, status]),
           [[first.id, "pending"]],
+        );
+      });
+    },
+  );
+
+  it(
+    "cancels nothing once the permission is revoked meanwhile",
+    options,
+    async () => {
+      await withEnvironment(async (env) => {
+        const plan = await planFor(env, await saveActivity(env));
+        // Holds the actor row a cancel locks until the cancel waits for it,
+        // then revokes the membership and lets the cancel go on.
+        const { canceling } = await env.db.transaction(async (tx) => {
+          await tx
+            .select({ id: schema.actors.id })
+            .from(schema.actors)
+            .where(eq(schema.actors.id, localActorId))
+            .for("update");
+          const started = cancelDeliveryPlan(env, PRINCIPAL, plan.id);
+          await waitUntilBlocked(env.db);
+          await tx
+            .delete(schema.instanceMembers)
+            .where(eq(schema.instanceMembers.accountId, ACCOUNT_ID));
+          return { canceling: started };
+        });
+        const outcome = await canceling;
+
+        assert.ok(!outcome.ok);
+        assert.equal(outcome.error.code, "not_instance_member");
+        const plans = await env.db.query.deliveryPlans.findMany();
+        assert.deepEqual(
+          plans.map(({ id, status }) => [id, status]),
+          [[plan.id, "pending"]],
         );
       });
     },

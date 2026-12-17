@@ -236,7 +236,9 @@ as the caller's `readablePlan` tells, gets `plan_not_found`, as for a plan
 that does not exist; one that may read it gets `not_plan_author`.  The author
 is checked for permission before the plan's status, so an author whose
 permission is gone learns that rather than the status.
-`cancelDeliveryPlan` checks in the same order.
+`cancelDeliveryPlan` checks in the same order, and checks the permission and
+cancels the plan in one transaction that takes the same locks, so that a
+permission revoked meanwhile cancels nothing.
 
 The activity is sent as Fedify serializes it, from the properties its
 vocabulary knows, so `toSendableActivity` first writes the expanded properties
