@@ -22,7 +22,10 @@ import { loadResourceRevision } from "@drfed/models/resource-revision";
 import type { Uuid } from "@drfed/models/uuid";
 import { getLogger } from "@logtape/logtape";
 
-import { deliverToInbox } from "../activity-delivery/outbound.ts";
+import {
+  deliverToInbox,
+  findActivityId,
+} from "../activity-delivery/outbound.ts";
 import { instanceUrl } from "../origin.ts";
 import { toSendableActivity } from "./plan.ts";
 import type { DeliveryPlanEnvironment } from "./types.ts";
@@ -69,9 +72,10 @@ async function deliverDestinations(
   // The revision the plan showed, not the current one.
   const revision = await loadResourceRevision(db, plan.revisionId);
   const activity = await toSendableActivity(env, origin, revision?.document);
-  if (activity == null) {
+  if (activity?.id == null) {
     throw new Error(`Dispatch ${dispatchId} has a document it cannot send.`);
   }
+  const activityId = await findActivityId(db, activity.id.href);
   const ctx = env.federation.createContext(origin, undefined);
   const sender = { identifier: actor.id, instanceId: actor.instanceId };
   const failures: unknown[] = [];
@@ -99,6 +103,7 @@ async function deliverDestinations(
                 destinationId: destination.id,
               },
               activity,
+              activityId,
             ),
         ),
     );

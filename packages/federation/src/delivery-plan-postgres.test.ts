@@ -45,6 +45,7 @@ import {
 import { PUBLIC_IRI } from "@drfed/models/resource";
 import { type Uuid, uuidV7 } from "@drfed/models/uuid";
 import { InProcessMessageQueue, MemoryKvStore } from "@fedify/fedify";
+import { PostgresMessageQueue } from "@fedify/postgres";
 import { describe, it } from "@logtape/testing-node/autoload";
 import { eq, sql } from "drizzle-orm";
 import { jsonb, pgTable } from "drizzle-orm/pg-core";
@@ -76,10 +77,11 @@ const queueTable = pgTable(QUEUE_TABLE, { message: jsonb().notNull() });
 type EnqueueOptions = Parameters<InProcessMessageQueue["enqueue"]>[1];
 
 /**
- * A stand-in for `PostgresMessageQueue` of `@fedify/postgres` 2.4.3, which
- * this package does not depend on: each message is kept as a JSON object in
- * the `message` column of a table of the same layout, and no worker ever
- * takes it.
+ * A stand-in for `PostgresMessageQueue` of `@fedify/postgres` that only
+ * mimics the layout of its table: each message is kept as a JSON object in
+ * the `message` column, and no worker ever takes it.  Whether the real queue
+ * stores messages in this form is checked by a test that enqueues through
+ * the real queue.
  */
 class TableQueue extends InProcessMessageQueue {
   readonly #db: Database;
@@ -142,10 +144,11 @@ const restart = async (
 /**
  * Runs against a fresh database of the test cluster with a pool of
  * connections, a member of the local instance, and a stored remote actor.
- * Its queue never starts, so no request leaves the process.
+ * Its queue never starts, so no request leaves the process.  The client of
+ * the pool is passed too, for what is built on it rather than the database.
  */
 async function withEnvironment(
-  run: (env: DeliveryPlanEnvironment) => Promise<void>,
+  run: (env: DeliveryPlanEnvironment, client: postgres.Sql) => Promise<void>,
 ): Promise<void> {
   assert.ok(postgresUrl, "An isolated PostgreSQL cluster is required.");
   const name = `drfed_delivery_plan_${randomUUID().replaceAll("-", "")}`;
@@ -175,15 +178,18 @@ async function withEnvironment(
       accepted: created,
       created,
     });
-    await run({
-      db,
-      federation: await createFederation(db, {
-        kv: new MemoryKvStore(),
-        queue: new InProcessMessageQueue(),
-        manuallyStartQueue: true,
-      }),
-      rootOrigin: new URL("https://drfed.org"),
-    });
+    await run(
+      {
+        db,
+        federation: await createFederation(db, {
+          kv: new MemoryKvStore(),
+          queue: new InProcessMessageQueue(),
+          manuallyStartQueue: true,
+        }),
+        rootOrigin: new URL("https://drfed.org"),
+      },
+      client,
+    );
   } finally {
     await client?.end();
     await admin.unsafe(
@@ -453,6 +459,39 @@ describe("delivery plans on PostgreSQL", () => {
       assert.deepEqual(
         [...(await listWaitingDeliveries(env.db, QUEUE_TABLE))],
         [deliveryId],
+      );
+    });
+  });
+
+  it("reads the deliveries waiting in the real queue", options, async () => {
+    await withEnvironment(async (env, client) => {
+      // The outbox queue as createPostgresStore() of @drfed/drfed makes it.
+      const queue = new PostgresMessageQueue(client, {
+        tableName: QUEUE_TABLE,
+      });
+      await queue.initialize();
+      const sending = {
+        ...env,
+        federation: await createFederation(env.db, {
+          kv: new MemoryKvStore(),
+          queue,
+          manuallyStartQueue: true,
+        }),
+      };
+      const plan = await planFor(sending, await saveActivity(sending));
+      const outcome = await confirm(sending, plan.id, uuidV7());
+      assert.ok(outcome.ok);
+      await deliverDispatch(sending, outcome.dispatch.id);
+      const deliveries = await env.db.query.activityDeliveries.findMany({
+        columns: { id: true, status: true },
+        where: { direction: "outbound" },
+      });
+      assert.equal(deliveries.length, 1);
+      assert.equal(deliveries[0]!.status, "queued");
+      // No worker has started, so the message the queue stored still waits.
+      assert.deepEqual(
+        [...(await listWaitingDeliveries(env.db, QUEUE_TABLE))],
+        [deliveries[0]!.id],
       );
     });
   });

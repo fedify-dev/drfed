@@ -51,10 +51,11 @@ const logger = getLogger(["drfed", "federation", "activity-delivery"]);
 const queued = new WeakSet<Federation<unknown>>();
 
 /**
- * The stored activity of an IRI, which a delivery of it is linked to.
+ * The stored activity of an IRI, which a delivery of it is linked to.  Look
+ * it up once per activity and pass it to every `deliverToInbox()` call.
  * @returns Its ID, or null when it is not stored or cannot be looked up.
  */
-async function findActivityId(
+export async function findActivityId(
   db: Database,
   activityIri: string,
 ): Promise<Uuid | null> {
@@ -179,6 +180,8 @@ const claimDestination =
  * With a planned destination, its record is the evidence the delivery rests
  * on: nothing is sent without one, and a destination whose delivery has ended
  * is left as it is.  Otherwise a failure to record does not stop the send.
+ * @param activityId The stored activity the delivery is linked to, as
+ *                   `findActivityId()` looked it up for the activity.
  */
 export async function deliverToInbox(
   db: Database,
@@ -186,12 +189,12 @@ export async function deliverToInbox(
   sender: LocalSender,
   { inboxUrl, recipients, destinationId }: InboxTarget,
   activity: Activity,
+  activityId: Uuid | null,
 ): Promise<void> {
   if (activity.id == null) {
     throw new TypeError("A delivered activity must have an ID.");
   }
   const activityIri = activity.id.href;
-  const activityId = await findActivityId(db, activityIri);
   const record = async () => {
     const payload = await activity.toJsonLd({
       format: "compact",
@@ -323,6 +326,7 @@ export async function deliverActivity(
     Array.isArray(recipients) ? recipients : [recipients],
     activity.actorId?.href,
   );
+  const activityId = await findActivityId(db, activity.id.href);
   // Resolve each destination independently: one failing inbox must not mark a
   // successful delivery as failed or leave it queued.
   const results = await Promise.allSettled(
@@ -333,6 +337,7 @@ export async function deliverActivity(
         { identifier: actor.id, instanceId: actor.instanceId },
         { inboxUrl, recipients: group },
         delivered,
+        activityId,
       ),
     ),
   );

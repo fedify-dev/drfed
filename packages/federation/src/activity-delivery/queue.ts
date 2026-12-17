@@ -572,6 +572,12 @@ function observeQueue(
  * `message` column of the table the queue was named, and the row deleted in
  * its own statement before the handler runs.  Read it before any worker of
  * the queue starts, so that every row is a message nobody has taken.
+ *
+ * When that changes, it fails in one of two ways.  A missing table or column
+ * throws, so the server does not start.  A changed message format yields an
+ * empty set without an error, so recovery hands the waiting deliveries over
+ * again and remote inboxes receive them twice; a test that enqueues through
+ * the real queue catches that when `@fedify/postgres` is upgraded.
  * @param db The database the queue keeps its table in.
  * @param tableName The table the queue was given.
  * @returns The IDs of the deliveries whose message waits.

@@ -391,6 +391,11 @@ export async function findDispatchByActivity(
 /**
  * Locks a destination until the transaction ends, so that only one of the
  * processes delivering to it records its delivery.
+ *
+ * The lock is released with the transaction, and the delivery is enqueued
+ * after it.  It therefore keeps a destination from getting two delivery
+ * records, but not one delivery from being enqueued twice; callers ensure
+ * that by calling `deliverDispatch()` once per reservation.
  */
 export async function lockDeliveryDestination(
   tx: Transaction,

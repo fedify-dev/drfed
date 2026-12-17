@@ -342,6 +342,9 @@ importers:
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.5.17
+      '@fedify/postgres':
+        specifier: 'catalog:'
+        version: 2.5.0-dev.2894(@fedify/fedify@2.5.0-dev.2894)(postgres@3.4.9)
       '@logtape/testing-node':
         specifier: 'catalog:'
         version: 2.4.2(@logtape/logtape@2.4.2)

@@ -127,6 +127,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "catalog:",
+    "@fedify/postgres": "catalog:",
     "@logtape/testing-node": "catalog:",
     "@types/node": "catalog:",
     "postgres": "catalog:",
