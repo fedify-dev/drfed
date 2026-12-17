@@ -150,11 +150,13 @@ export interface ResolvedCollection {
 }
 
 export interface Resolution {
+  /** One entry per actor, with every way it was reached. */
   readonly recipients: readonly ResolvedRecipient[];
   /** The named collections traversed to their end. */
   readonly collections: readonly ResolvedCollection[];
   /**
-   * What could not be resolved.  A collection that does not list its
+   * What could not be resolved, one entry per IRI with every way it was
+   * named and the first failure found.  A collection that does not list its
    * members, or lists some without an IRI, is `not_enumerable`.
    */
   readonly unresolved: readonly NewUnresolvedTarget[];

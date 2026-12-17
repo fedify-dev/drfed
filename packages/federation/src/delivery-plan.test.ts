@@ -29,15 +29,19 @@ import { setTimeout as delay } from "node:timers/promises";
 import createFederation from "@drfed/federation";
 import {
   type DeliveryPlanEnvironment,
+  type Resolution,
   type ResolvedRecipient,
   cancelDeliveryPlan,
   confirmDeliveryPlan,
   deliverDispatch,
   documentTargets,
   groupDestinations,
+  mergeRecipients,
+  mergeUnresolved,
   planDelivery,
   rawProperties,
   recoverDispatches,
+  resolveTargets,
   withExtensionProperties,
 } from "@drfed/federation/delivery-plan";
 import {
@@ -231,6 +235,14 @@ const page = (
   type: "CollectionPage",
   items: items.map((item) => `${base}/${item}`),
   ...(next == null ? {} : { next: `${base}/${next}` }),
+});
+
+/** @returns A collection whose items are the IRIs as given. */
+const listing = (base: string, name: string, items: readonly string[]) => ({
+  "@context": AS,
+  id: `${base}/${name}`,
+  type: "Collection",
+  items,
 });
 
 /**
@@ -1171,6 +1183,255 @@ describe("withExtensionProperties()", () => {
       }),
       activity,
     );
+  });
+});
+
+describe("resolveTargets()", () => {
+  const sender = {
+    id: localActorId as Uuid,
+    iri: SENDER_IRI,
+    instanceId: localInstanceId as Uuid,
+    origin: new URL(new URL(SENDER_IRI).origin),
+  };
+
+  it("keeps each actor and unresolved IRI once however often reached", async () => {
+    /** @returns A collection listing two actors, a missing IRI, and the next. */
+    const link = (base: string, index: number, last: number) => ({
+      "@context": AS,
+      id: `${base}/c${index}`,
+      type: "Collection",
+      items: [
+        storedActorIri(0),
+        storedActorIri(1),
+        `${base}/gone`,
+        ...(index < last ? [`${base}/c${index + 1}`] : []),
+      ],
+    });
+    const documents: Documents = (base) => ({
+      "/c0": link(base, 0, 2),
+      "/c1": link(base, 1, 2),
+      "/c2": link(base, 2, 2),
+    });
+    await withRemote(documents, async ({ base }) => {
+      await withEnvironment(async (env) => {
+        await storeActors(env.db, 2);
+        const named = [0, 1, 2].map((index) => `${base}/c${index}`);
+        // Each target reaches the chain below it again.
+        const { recipients, unresolved } = await resolveTargets(
+          env,
+          sender,
+          named.map((iri) => ({ iri })),
+        );
+
+        assert.deepEqual(
+          recipients.map(
+            ({ actorIri, addressedDirectly, collectionIris, listedByIris }) => [
+              actorIri,
+              addressedDirectly,
+              collectionIris,
+              listedByIris,
+            ],
+          ),
+          [
+            [storedActorIri(0), false, named, named],
+            [storedActorIri(1), false, named, named],
+          ],
+        );
+        assert.deepEqual(
+          unresolved.map(
+            ({ iri, reason, addressedDirectly, viaCollectionIris }) => [
+              iri,
+              reason,
+              addressedDirectly,
+              viaCollectionIris,
+            ],
+          ),
+          [[`${base}/gone`, "not_found", false, named]],
+        );
+      });
+    });
+  });
+
+  it("resolves targets together as it resolves each alone", async () => {
+    // The collections c0 and c1 list each other, c2 lists them with c3 and
+    // c4, and c8 lists c2; c3 is left incomplete by a document past the size
+    // limit, c4 hides its items, and c5 stops at its item limit below c6 and
+    // c7.  Every target but c0 and c7 reaches collections whose members an
+    // earlier target expanded, and takes what was found there instead of
+    // walking them again, so it has to find what it finds resolved alone.
+    const documents: Documents = (base) => {
+      const at = (name: string) => `${base}/${name}`;
+      return {
+        "/c0": listing(base, "c0", [at("c1"), storedActorIri(0)]),
+        "/c1": listing(base, "c1", [at("c0"), storedActorIri(1), at("gone")]),
+        "/c2": listing(base, "c2", [
+          at("c0"),
+          at("c3"),
+          at("c4"),
+          storedActorIri(2),
+        ]),
+        "/c3": listing(base, "c3", [
+          at("note"),
+          at("gone"),
+          at("large"),
+          storedActorIri(2),
+          storedActorIri(3),
+        ]),
+        "/c4": {
+          "@context": AS,
+          id: at("c4"),
+          type: "Collection",
+          totalItems: 5,
+        },
+        "/c5": listing(
+          base,
+          "c5",
+          Array.from({ length: 1001 }, () => storedActorIri(0)),
+        ),
+        "/c6": listing(base, "c6", [at("c5"), storedActorIri(3)]),
+        "/c7": listing(base, "c7", [at("c6")]),
+        "/c8": listing(base, "c8", [at("c2")]),
+        "/note": { "@context": AS, id: at("note"), type: "Note" },
+        "/large": {
+          ...person(base, "large"),
+          summary: "x".repeat(MAXIMUM_DOCUMENT_BYTES),
+        },
+      };
+    };
+    await withRemote(documents, async ({ base }) => {
+      await withEnvironment(async (env) => {
+        await storeActors(env.db, 4);
+        const at = (...names: string[]) =>
+          names.map((name) => `${base}/${name}`);
+        const targets = at(
+          "c0",
+          "c1",
+          "c2",
+          "c3",
+          "c4",
+          "c7",
+          "c6",
+          "c5",
+          "c8",
+        ).map((iri) => ({ iri }));
+        const together = await resolveTargets(env, sender, targets);
+        const alone: Resolution[] = [];
+        for (const target of targets) {
+          alone.push(await resolveTargets(env, sender, [target]));
+        }
+
+        assert.deepEqual(together, {
+          recipients: mergeRecipients(
+            alone.flatMap(({ recipients }) => recipients),
+          ),
+          collections: alone.flatMap(({ collections }) => collections),
+          unresolved: mergeUnresolved(
+            alone.flatMap(({ unresolved }) => unresolved),
+          ),
+        });
+        assert.deepEqual(
+          together.recipients.map(
+            ({ actorIri, collectionIris, listedByIris }) => [
+              actorIri,
+              collectionIris,
+              listedByIris,
+            ],
+          ),
+          [
+            [storedActorIri(1), at("c0", "c1", "c2", "c8"), at("c1")],
+            [
+              storedActorIri(0),
+              at("c0", "c1", "c2", "c5", "c6", "c7", "c8"),
+              at("c0", "c5"),
+            ],
+            [storedActorIri(2), at("c2", "c3", "c8"), at("c2", "c3")],
+            [
+              storedActorIri(3),
+              at("c2", "c3", "c6", "c7", "c8"),
+              at("c3", "c6"),
+            ],
+          ],
+        );
+        assert.deepEqual(
+          together.collections.map(({ collectionIri }) => collectionIri),
+          at("c0", "c1"),
+        );
+        assert.deepEqual(
+          together.unresolved.map(
+            ({ iri, reason, addressedDirectly, viaCollectionIris }) => [
+              iri,
+              reason,
+              addressedDirectly,
+              viaCollectionIris,
+            ],
+          ),
+          [
+            [
+              `${base}/gone`,
+              "not_found",
+              false,
+              at("c0", "c1", "c2", "c3", "c8"),
+            ],
+            [`${base}/note`, "unsupported_type", false, at("c2", "c3", "c8")],
+            [`${base}/large`, "limit_exceeded", false, at("c2", "c3", "c8")],
+            [`${base}/c4`, "not_enumerable", true, at("c2", "c8")],
+            [`${base}/c5`, "limit_exceeded", true, at("c6", "c7")],
+          ],
+        );
+      });
+    });
+  });
+
+  it("stops where the actor limit stopped a collection taken again", async () => {
+    // The collection c1 lists 500 actors and then c2, which lists 501 more
+    // and then one of c1's, so the actor limit stops c2 at its last 2.  It
+    // stops there whenever c2 is walked, so the targets after c0 take what
+    // was found instead: the limit met in c2 for each of them, and nothing
+    // past where it stopped, not even an actor reached another way.
+    const actors = storedActorIris(1001);
+    const documents: Documents = (base) => ({
+      "/c0": listing(base, "c0", [`${base}/c1`]),
+      "/c1": listing(base, "c1", [...actors.slice(0, 500), `${base}/c2`]),
+      "/c2": listing(base, "c2", [...actors.slice(500), storedActorIri(0)]),
+    });
+    await withRemote(documents, async ({ base }) => {
+      await withEnvironment(async (env) => {
+        await storeActors(env.db, 1001);
+        const named = [0, 1, 2].map((index) => `${base}/c${index}`);
+        const { recipients, collections, unresolved } = await resolveTargets(
+          env,
+          sender,
+          named.map((iri) => ({ iri })),
+        );
+
+        assert.deepEqual(
+          recipients.map(({ actorIri, collectionIris, listedByIris }) => [
+            actorIri,
+            collectionIris,
+            listedByIris,
+          ]),
+          actors
+            .slice(0, 1000)
+            .map((actor, index) =>
+              index < 500
+                ? [actor, named.slice(0, 2), [named[1]]]
+                : [actor, named, [named[2]]],
+            ),
+        );
+        assert.deepEqual(collections, []);
+        assert.deepEqual(
+          unresolved.map(
+            ({ iri, reason, addressedDirectly, viaCollectionIris }) => [
+              iri,
+              reason,
+              addressedDirectly,
+              viaCollectionIris,
+            ],
+          ),
+          [[named[2], "limit_exceeded", true, named.slice(0, 2)]],
+        );
+      });
+    });
   });
 });
 

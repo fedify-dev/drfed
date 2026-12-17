@@ -17,7 +17,6 @@
 // Targets are resolved one at a time, so that the budgets stop the traversal
 // at the same place every time.
 // oxlint-disable no-await-in-loop
-import type { NewUnresolvedTarget } from "@drfed/models/delivery-plan";
 import type { UnresolvedTargetReason } from "@drfed/models/schema";
 import type { Context } from "@fedify/fedify";
 import {
@@ -39,7 +38,6 @@ import type {
   PlanOptions,
   Resolution,
   ResolvedCollection,
-  ResolvedRecipient,
   Target,
 } from "./types.ts";
 
@@ -99,6 +97,66 @@ type Lookup =
       readonly load: () => Promise<Members>;
     }
   | ({ readonly kind: "unresolved" } & Failure);
+
+/** A recipient as it is gathered, before its collections are sorted. */
+interface ReachedRecipient {
+  readonly actorIri: string;
+  readonly inboxes: ActorInboxes;
+  addressedDirectly: boolean;
+  readonly collectionIris: Set<string>;
+  readonly listedByIris: Set<string>;
+}
+
+/** An unresolved target as it is gathered, with the first failure found. */
+interface FailedTarget {
+  readonly iri: string;
+  readonly reason: UnresolvedTargetReason;
+  readonly statusCode: number | null;
+  readonly error: string | null;
+  addressedDirectly: boolean;
+  readonly viaCollectionIris: Set<string>;
+}
+
+const sorted = (iris: ReadonlySet<string>): string[] => [...iris].toSorted();
+
+/**
+ * How far the members of a collection were expanded the first time it was
+ * walked.  Walking it again expands the same members and stops at the same
+ * place: the actor limit stops a walk only at a member not looked up, and no
+ * member is looked up once the limit is met.
+ */
+interface Walked {
+  /** How many of its members, from the first, were expanded. */
+  readonly expanded: number;
+  /** The collections among the members expanded. */
+  readonly children: readonly string[];
+  /** Why it is unresolved: the actor limit stopped it, or it was not read. */
+  readonly failure: Failure | null;
+}
+
+/**
+ * What a collection reaches, once it and every collection under it were
+ * walked, so that a target that reaches it again can take it instead of
+ * walking it again.
+ */
+interface Reach {
+  /** The collections it reaches, itself included. */
+  readonly collections: ReadonlySet<string>;
+  /** The recipients it reaches, with the inboxes they were first met with. */
+  readonly actors: ReadonlyMap<string, ActorInboxes>;
+  /** The items and collections under it that are unresolved, and why. */
+  readonly failures: ReadonlyMap<string, Failure>;
+  /** Whether every collection under it was traversed to its end. */
+  readonly complete: boolean;
+}
+
+/** A {@link Reach} being combined from a strongly connected component. */
+interface Combining {
+  readonly collections: Set<string>;
+  readonly actors: Map<string, ActorInboxes>;
+  readonly failures: Map<string, Failure>;
+  complete: boolean;
+}
 
 class BudgetExceededError extends Error {
   constructor() {
@@ -270,6 +328,9 @@ const withSignal = (
  * inbox and the shared inbox it declares, and the collections that listed
  * it; `groupDestinations()` chooses between the inboxes.  A stored local
  * actor declares the shared inbox of its instance, as it does when served.
+ * Each actor and each unresolved IRI is returned once, with every way it was
+ * reached gathered as the traversal goes, as `mergeRecipients()` and
+ * `mergeUnresolved()` would merge them.
  * @param options The signal that stops the resolution; when it aborts, the
  *                returned promise rejects with its reason, and no failed
  *                fetch is taken for an unresolved target.
@@ -306,8 +367,14 @@ export async function resolveTargets(
   const lookups = new Map<string, Lookup>();
   const memberships = new Map<string, Members>();
   const actors = new Set<string>();
-  const recipients: ResolvedRecipient[] = [];
-  const failures: NewUnresolvedTarget[] = [];
+  // One entry per actor and per unresolved IRI, so that what is kept grows
+  // with them, not with the visits of the targets that reach them again.
+  const recipients = new Map<string, ReachedRecipient>();
+  const failures = new Map<string, FailedTarget>();
+  // How far each collection was walked the first time, and what each one
+  // reaches once all under it were walked.
+  const walks = new Map<string, Walked>();
+  const reaches = new Map<string, Reach>();
 
   /**
    * Reads the items of a collection and of the pages from its `first`.  A
@@ -506,14 +573,62 @@ export async function resolveTargets(
   }
 
   const fail = (iri: string, failure: Failure, via: string | null) => {
-    failures.push({
+    const known = failures.get(iri) ?? {
       iri,
       reason: failure.reason,
       statusCode: failure.statusCode ?? null,
       error: failure.error ?? null,
-      addressedDirectly: via == null,
-      viaCollectionIris: via == null ? [] : [via],
-    });
+      addressedDirectly: false,
+      viaCollectionIris: new Set<string>(),
+    };
+    known.addressedDirectly ||= via == null;
+    if (via != null) known.viaCollectionIris.add(via);
+    failures.set(iri, known);
+  };
+
+  /** Keeps one more way an actor was reached, with the inboxes first met. */
+  const reach = (
+    actorIri: string,
+    inboxes: ActorInboxes,
+    via: string | null,
+    listedBy: string | null,
+  ) => {
+    const known = recipients.get(actorIri) ?? {
+      actorIri,
+      inboxes,
+      addressedDirectly: false,
+      collectionIris: new Set<string>(),
+      listedByIris: new Set<string>(),
+    };
+    known.addressedDirectly ||= via == null;
+    if (via != null) known.collectionIris.add(via);
+    if (listedBy != null) known.listedByIris.add(listedBy);
+    recipients.set(actorIri, known);
+  };
+
+  /**
+   * Takes what a collection reaches, found when it was walked before, as
+   * walking it again would find it.  Walking it again would only add the
+   * target it is reached through.
+   * @returns Whether every collection under it was traversed to its end.
+   */
+  const take = (
+    iri: string,
+    reached: Reach,
+    via: string | null,
+    visited: Set<string>,
+    found: Set<string>,
+  ): boolean => {
+    const outermost = via ?? iri;
+    for (const collection of reached.collections) visited.add(collection);
+    for (const [actorIri, inboxes] of reached.actors) {
+      found.add(actorIri);
+      reach(actorIri, inboxes, outermost, null);
+    }
+    for (const [failed, failure] of reached.failures) {
+      fail(failed, failure, failed === iri ? via : outermost);
+    }
+    return reached.complete;
   };
 
   /**
@@ -539,16 +654,12 @@ export async function resolveTargets(
     if (target.kind === "actor") {
       if (!isRecipientIri(target.actorIri, sender.iri)) return true;
       found.add(target.actorIri);
-      recipients.push({
-        actorIri: target.actorIri,
-        inboxes: target.inboxes,
-        addressedDirectly: via == null,
-        collectionIris: via == null ? [] : [via],
-        listedByIris: listedBy == null ? [] : [listedBy],
-      });
+      reach(target.actorIri, target.inboxes, via, listedBy);
       return true;
     }
     if (visited.has(iri)) return true;
+    const reached = reachOf(iri);
+    if (reached != null) return take(iri, reached, via, visited, found);
     visited.add(iri);
     let membership = memberships.get(iri);
     if (membership == null) {
@@ -557,21 +668,136 @@ export async function resolveTargets(
     }
     // A collection that is named is recorded as what its members came through.
     const outermost = via ?? iri;
+    const children: string[] = [];
     let complete = true;
-    for (const member of membership.members) {
+    let expanded = membership.members.length;
+    for (const [index, member] of membership.members.entries()) {
       if (!isRecipientIri(member, sender.iri)) continue;
       if (!lookups.has(member) && actors.size >= MAXIMUM_RECIPIENTS) {
-        fail(iri, LIMIT_EXCEEDED, via);
-        return false;
+        expanded = index;
+        break;
       }
       complete =
         (await expand(member, outermost, iri, visited, found)) && complete;
+      if (lookups.get(member)?.kind === "collection") children.push(member);
     }
-    if (membership.failure != null) {
-      fail(iri, membership.failure, via);
+    const failure =
+      expanded < membership.members.length
+        ? LIMIT_EXCEEDED
+        : (membership.failure ?? null);
+    walks.set(iri, { expanded, children, failure });
+    if (failure != null) {
+      fail(iri, failure, via);
       return false;
     }
     return complete;
+  }
+
+  /** Adds what a collection under a component reaches to the component. */
+  const takeReach = (into: Combining, below: Reach) => {
+    for (const collection of below.collections) {
+      into.collections.add(collection);
+    }
+    for (const [actorIri, inboxes] of below.actors) {
+      if (!into.actors.has(actorIri)) into.actors.set(actorIri, inboxes);
+    }
+    for (const [failedIri, failure] of below.failures) {
+      into.failures.set(failedIri, failure);
+    }
+    into.complete &&= below.complete;
+  };
+
+  /** Adds what one member of a component reaches to the component. */
+  const takeMember = (
+    into: Combining,
+    member: string,
+    within: ReadonlySet<string>,
+  ) => {
+    if (!isRecipientIri(member, sender.iri)) return;
+    const known = lookups.get(member);
+    if (known?.kind === "actor") {
+      if (
+        isRecipientIri(known.actorIri, sender.iri) &&
+        !into.actors.has(known.actorIri)
+      ) {
+        into.actors.set(known.actorIri, known.inboxes);
+      }
+    } else if (known?.kind === "unresolved") {
+      into.failures.set(member, known);
+      into.complete &&= known.reason !== "limit_exceeded";
+    } else if (!within.has(member)) {
+      const below = reaches.get(member);
+      if (below != null) takeReach(into, below);
+    }
+  };
+
+  /**
+   * Combines what the collections of one strongly connected component list
+   * with what the components under them reach, already found.
+   * @returns What every collection of the component reaches.
+   */
+  const combine = (component: readonly string[]): Reach => {
+    const within = new Set(component);
+    const into: Combining = {
+      collections: new Set(component),
+      actors: new Map(),
+      failures: new Map(),
+      complete: true,
+    };
+    for (const iri of component) {
+      const walked = walks.get(iri);
+      if (walked?.failure != null) {
+        into.failures.set(iri, walked.failure);
+        into.complete = false;
+      }
+      const members = memberships.get(iri)?.members ?? [];
+      for (const member of members.slice(0, walked?.expanded ?? 0)) {
+        takeMember(into, member, within);
+      }
+    }
+    return into;
+  };
+
+  /**
+   * Tells what a collection reaches once every collection under it was
+   * walked.  Collections that reach one another reach the same, so they are
+   * found as strongly connected components, by Tarjan's algorithm, and share
+   * one result.
+   * @returns What it reaches, or null when a collection under it was not
+   *          walked yet or is being walked.
+   */
+  function reachOf(root: string): Reach | null {
+    const order = new Map<string, number>();
+    const low = new Map<string, number>();
+    const stack: string[] = [];
+    const onStack = new Set<string>();
+    const visit = (iri: string): boolean => {
+      if (reaches.has(iri)) return true;
+      const walked = walks.get(iri);
+      if (walked == null) return false;
+      order.set(iri, order.size);
+      let lowest = order.size - 1;
+      stack.push(iri);
+      onStack.add(iri);
+      for (const child of walked.children) {
+        if (reaches.has(child)) continue;
+        if (!order.has(child)) {
+          if (!visit(child)) return false;
+          lowest = Math.min(lowest, low.get(child) ?? lowest);
+        } else if (onStack.has(child)) {
+          lowest = Math.min(lowest, order.get(child) ?? lowest);
+        }
+      }
+      low.set(iri, lowest);
+      if (lowest === order.get(iri)) {
+        const component = stack.splice(stack.indexOf(iri));
+        for (const member of component) onStack.delete(member);
+        const combined = combine(component);
+        for (const member of component) reaches.set(member, combined);
+      }
+      return true;
+    };
+    return visit(root) ? (reaches.get(root) ?? null) : null;
   }
 
   const collections: ResolvedCollection[] = [];
@@ -590,5 +816,22 @@ export async function resolveTargets(
       });
     }
   }
-  return { recipients, collections, unresolved: failures };
+  return {
+    recipients: Array.from(
+      recipients.values(),
+      ({ collectionIris, listedByIris, ...recipient }) => ({
+        ...recipient,
+        collectionIris: sorted(collectionIris),
+        listedByIris: sorted(listedByIris),
+      }),
+    ),
+    collections,
+    unresolved: Array.from(
+      failures.values(),
+      ({ viaCollectionIris, ...target }) => ({
+        ...target,
+        viaCollectionIris: sorted(viaCollectionIris),
+      }),
+    ),
+  };
 }
