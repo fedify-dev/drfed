@@ -18,6 +18,12 @@ To be released.
     Public activity that embeds content addressed to particular recipients,
     even inside an extension value, is not served. Existing IRIs do not change.
     [[#153], [#177] by ChanHaeng Lee\]
+ -  Added a raw JSON editor for building activities and objects, linked
+    from each instance page.  It shows a JSON syntax error at its location,
+    validates the document on the server for the selected actor and kind
+    without saving it, and lists the server's diagnostics with their field
+    paths.  A byte order mark at the start of pasted text is removed.
+    [[#141]]
  -  Added a resource browser to local instance pages. Browse activities,
     objects, and collections without opening an actor first. An activity's
     page links to the deliveries the instance sent it in, and a collection
@@ -60,6 +66,7 @@ To be released.
 [#135]: https://github.com/fedify-dev/drfed/issues/135
 [#137]: https://github.com/fedify-dev/drfed/pull/137
 [#139]: https://github.com/fedify-dev/drfed/issues/139
+[#141]: https://github.com/fedify-dev/drfed/issues/141
 [#150]: https://github.com/fedify-dev/drfed/issues/150
 [#153]: https://github.com/fedify-dev/drfed/issues/153
 [#155]: https://github.com/fedify-dev/drfed/issues/155
