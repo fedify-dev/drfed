@@ -19,6 +19,7 @@
 import { Select } from "@kobalte/core/select";
 import { Title } from "@solidjs/meta";
 import {
+  A,
   type RouteDefinition,
   type RouteSectionProps,
   query,
@@ -37,8 +38,13 @@ import type { RawJsonEditorHandle } from "~/components/RawJsonEditor.tsx";
 import { showToast } from "~/components/Toast.tsx";
 import { actorLabel } from "~/label.ts";
 import { type RawDiagnostic, parseRawJson } from "~/raw-json.ts";
+import { instanceResourceHref, resourceHref } from "~/resource.ts";
 
 import type { RawActorListQuery } from "./__generated__/RawActorListQuery.graphql.ts";
+import type {
+  RawCommitLocalCreateMutation,
+  RawCommitLocalCreateMutation$data,
+} from "./__generated__/RawCommitLocalCreateMutation.graphql.ts";
 import type {
   RawPreviewLocalCreateMutation,
   RawPreviewLocalCreateMutation$data,
@@ -60,6 +66,9 @@ const rawActorListQuery = graphql`
       ... on Instance {
         id
         host
+        localInstance {
+          slug
+        }
         actors(first: 100) {
           edges {
             node {
@@ -79,12 +88,43 @@ const rawPreviewLocalCreateMutation = graphql`
     previewLocalCreate(input: $input) {
       resultType: __typename
       ... on LocalCreatePreview {
+        token
         diagnostics {
           category
           severity
           path
           reason
           message
+        }
+      }
+      ... on LocalWriteFailure {
+        code
+        message
+        diagnostics {
+          category
+          severity
+          path
+          reason
+          message
+        }
+      }
+    }
+  }
+`;
+
+const rawCommitLocalCreateMutation = graphql`
+  mutation RawCommitLocalCreateMutation(
+    $input: LocalCreateInput!
+    $previewToken: String!
+  ) {
+    commitLocalCreate(input: $input, previewToken: $previewToken) {
+      resultType: __typename
+      ... on LocalCreateCommit {
+        resources {
+          iri
+          resource {
+            id
+          }
         }
       }
       ... on LocalWriteFailure {
@@ -126,9 +166,18 @@ interface ActorOption {
 
 type Kind = "object" | "activity";
 
-type EditorState = "Invalid JSON" | "Not validated" | "Validated" | "Rejected";
+type EditorState =
+  | "Invalid JSON"
+  | "Not validated"
+  | "Validated"
+  | "Rejected"
+  | "Saved";
 
 type PreviewResult = RawPreviewLocalCreateMutation$data["previewLocalCreate"];
+
+type CommitResult = RawCommitLocalCreateMutation$data["commitLocalCreate"];
+
+type LocalCreateInput = RawPreviewLocalCreateMutation["variables"]["input"];
 
 type ServerDiagnostic = Extract<
   PreviewResult,
@@ -146,6 +195,9 @@ type PreviewOutcome =
   | {
       readonly type: "accepted";
       readonly diagnostics: readonly ServerDiagnostic[];
+      /** The exact input the preview read, to commit unchanged. */
+      readonly request: LocalCreateInput;
+      readonly token: string;
     }
   | {
       readonly type: "rejected";
@@ -165,9 +217,17 @@ const sameInput = (left: PreviewInput, right: PreviewInput): boolean =>
   left.actorId === right.actorId &&
   left.kind === right.kind;
 
-const toOutcome = (result: PreviewResult): PreviewOutcome => {
+const toOutcome = (
+  result: PreviewResult,
+  request: LocalCreateInput,
+): PreviewOutcome => {
   if (result.resultType === "LocalCreatePreview") {
-    return { type: "accepted", diagnostics: result.diagnostics };
+    return {
+      type: "accepted",
+      diagnostics: result.diagnostics,
+      request,
+      token: result.token,
+    };
   }
   if (result.resultType === "LocalWriteFailure") {
     return {
@@ -180,12 +240,68 @@ const toOutcome = (result: PreviewResult): PreviewOutcome => {
   return { type: "failed", message: "Unknown preview result." };
 };
 
+type SaveOutcome =
+  | { readonly type: "saved"; readonly id: string; readonly iri: string }
+  | {
+      readonly type: "rejected";
+      readonly code: string;
+      readonly message: string;
+      readonly diagnostics: readonly ServerDiagnostic[];
+    }
+  // No answer arrived, so the save may or may not have happened.
+  | { readonly type: "unknown"; readonly message: string };
+
+interface Save {
+  readonly input: PreviewInput;
+  readonly outcome: SaveOutcome;
+}
+
+const toSaveOutcome = (result: CommitResult): SaveOutcome => {
+  if (result.resultType === "LocalCreateCommit") {
+    // The root is the only new resource, and the commit lists it last.
+    const root = result.resources.at(-1);
+    if (root !== undefined) {
+      return { type: "saved", id: root.resource.id, iri: root.iri };
+    }
+  }
+  if (result.resultType === "LocalWriteFailure") {
+    return {
+      type: "rejected",
+      code: result.code,
+      message: result.message,
+      diagnostics: result.diagnostics,
+    };
+  }
+  return { type: "unknown", message: "Unknown save result." };
+};
+
 const describeFailure = (outcome: PreviewOutcome): string => {
   if (outcome.type === "rejected") {
     return `${outcome.code}: ${outcome.message}`;
   }
   if (outcome.type === "failed") {
     return `Unable to validate: ${outcome.message}`;
+  }
+  return "";
+};
+
+const saveFailureAdvice: Readonly<Record<string, string>> = {
+  concurrent_write: "Save again.",
+  // After a save that got no answer, this usually means that save worked,
+  // and validating again would save the document a second time.
+  resource_conflict:
+    "Check the instance's resources first: validating again and saving " +
+    "creates another resource.",
+};
+
+const describeSaveFailure = (outcome: SaveOutcome): string => {
+  if (outcome.type === "rejected") {
+    const advice =
+      saveFailureAdvice[outcome.code] ?? "Validate again before saving.";
+    return `${outcome.code}: ${outcome.message}  ${advice}`;
+  }
+  if (outcome.type === "unknown") {
+    return `The save may or may not have completed: ${outcome.message}  Check the instance's resources before saving again; saving this validation again cannot create a second resource.`;
   }
   return "";
 };
@@ -235,6 +351,15 @@ export default function CreateRawPage(props: RouteSectionProps) {
       : { text: text(), actorId: actor.id, kind: kind() };
   };
   const [preview, setPreview] = createSignal<Preview | null>(null);
+  const [save, setSave] = createSignal<Save | null>(null);
+  // A save result, like a preview, describes only the input it was for.
+  const currentSave = (): SaveOutcome | null => {
+    const last = save();
+    const input = currentInput();
+    return last !== null && input !== null && sameInput(last.input, input)
+      ? last.outcome
+      : null;
+  };
   // Any change to the text, the actor, or the kind discards the last
   // preview, since the server did not read the new input.
   const currentOutcome = (): PreviewOutcome | null => {
@@ -249,12 +374,15 @@ export default function CreateRawPage(props: RouteSectionProps) {
     if (!result.ok && result.diagnostic.source === "syntax") {
       return "Invalid JSON";
     }
+    if (currentSave()?.type === "saved") return "Saved";
     const outcome = currentOutcome();
     if (outcome?.type === "accepted") return "Validated";
     if (outcome?.type === "rejected") return "Rejected";
     return "Not validated";
   };
   const serverDiagnostics = (): readonly ServerDiagnostic[] => {
+    const saved = currentSave();
+    if (saved?.type === "rejected") return saved.diagnostics;
     const outcome = currentOutcome();
     return outcome === null || outcome.type === "failed"
       ? []
@@ -276,20 +404,21 @@ export default function CreateRawPage(props: RouteSectionProps) {
   const validate = () => {
     const result = parsed();
     const input = currentInput();
-    if (!result.ok || input === null || isValidating()) return;
+    if (!result.ok || input === null || isValidating() || isSaving()) return;
+    // A new preview replaces whatever the last save of this input said.
+    setSave(null);
     latestRequest += 1;
     const request = latestRequest;
     const settle = (outcome: PreviewOutcome) => {
       if (active && request === latestRequest) setPreview({ input, outcome });
     };
+    const variables: LocalCreateInput = {
+      actorId: input.actorId,
+      document: result.value,
+      resources: [{ path: [], kind: input.kind }],
+    };
     commitPreview({
-      variables: {
-        input: {
-          actorId: input.actorId,
-          document: result.value,
-          resources: [{ path: [], kind: input.kind }],
-        },
-      },
+      variables: { input: variables },
       onCompleted(response, errors) {
         if (errors != null && errors.length > 0) {
           settle({
@@ -298,10 +427,61 @@ export default function CreateRawPage(props: RouteSectionProps) {
           });
           return;
         }
-        settle(toOutcome(response.previewLocalCreate));
+        settle(toOutcome(response.previewLocalCreate, variables));
       },
       onError(error) {
         settle({ type: "failed", message: error.message });
+      },
+    });
+  };
+
+  const [commitSave, isSaving] = createMutation<RawCommitLocalCreateMutation>(
+    rawCommitLocalCreateMutation,
+  );
+  const canSave = (): boolean =>
+    currentOutcome()?.type === "accepted" &&
+    currentSave()?.type !== "saved" &&
+    !isValidating() &&
+    !isSaving();
+
+  const saveDocument = () => {
+    const last = preview();
+    const outcome = currentOutcome();
+    if (last === null || outcome?.type !== "accepted" || !canSave()) return;
+    const { input } = last;
+    const host = data()?.instance?.host;
+    // A save is a write, so its result is always told, even after the page
+    // has been left or the text has changed.
+    const settle = (result: SaveOutcome) => {
+      if (result.type === "saved") {
+        showToast(`Saved ${result.iri}.`, "success");
+      } else if (result.type === "rejected") {
+        showToast(`Unable to save on ${host}: ${result.message}`, "fail");
+      } else {
+        showToast(`The save on ${host} may not have completed.`, "fail");
+      }
+      if (!active) return;
+      setSave({ input, outcome: result });
+      // A rejected commit consumed or outdated the preview, except a
+      // deadlock, which the server says the same preview may retry.
+      if (result.type === "rejected" && result.code !== "concurrent_write") {
+        setPreview(null);
+      }
+    };
+    commitSave({
+      variables: { input: outcome.request, previewToken: outcome.token },
+      onCompleted(response, errors) {
+        if (errors != null && errors.length > 0) {
+          settle({
+            type: "unknown",
+            message: errors.map((error) => error.message).join("\n"),
+          });
+          return;
+        }
+        settle(toSaveOutcome(response.commitLocalCreate));
+      },
+      onError(error) {
+        settle({ type: "unknown", message: error.message });
       },
     });
   };
@@ -425,7 +605,11 @@ export default function CreateRawPage(props: RouteSectionProps) {
               <div class={rawStyles.status}>
                 <output class={rawStyles.state}>
                   {state()}
-                  <Show when={state() === "Validated"}>
+                  <Show
+                    when={
+                      state() === "Validated" && serverDiagnostics().length > 0
+                    }
+                  >
                     {serverDiagnostics().length === 1
                       ? " (1 warning)"
                       : ` (${serverDiagnostics().length} warnings)`}
@@ -448,13 +632,68 @@ export default function CreateRawPage(props: RouteSectionProps) {
                     class={styles.button}
                     type="submit"
                     disabled={
-                      !parsed().ok || selectedActor() === null || isValidating()
+                      !parsed().ok ||
+                      selectedActor() === null ||
+                      isValidating() ||
+                      isSaving() ||
+                      currentSave()?.type === "saved"
                     }
                   >
                     {isValidating() ? "Validating…" : "Validate"}
                   </button>
+                  <button
+                    class={styles.button}
+                    type="button"
+                    disabled={!canSave()}
+                    onClick={saveDocument}
+                  >
+                    {isSaving() ? "Saving…" : "Save"}
+                  </button>
                 </div>
               </div>
+              <p class={styles.hint}>
+                Validate checks the document on the server without saving it.
+                Save creates it as validated.
+              </p>
+
+              <Show
+                when={(() => {
+                  const saved = currentSave();
+                  return saved?.type === "saved" ? saved : null;
+                })()}
+              >
+                {(saved) => (
+                  <output class={`${styles.notice} ${styles.success}`}>
+                    Saved as{" "}
+                    <A
+                      href={(() => {
+                        const slug = instance().localInstance?.slug;
+                        return slug === undefined
+                          ? resourceHref(saved().id)
+                          : instanceResourceHref(slug, saved().id);
+                      })()}
+                    >
+                      {saved().iri}
+                    </A>
+                    .
+                  </output>
+                )}
+              </Show>
+
+              <Show
+                when={(() => {
+                  const saved = currentSave();
+                  return saved === null || saved.type === "saved"
+                    ? null
+                    : saved;
+                })()}
+              >
+                {(saved) => (
+                  <p class={`${styles.notice} ${styles.error}`} role="alert">
+                    {describeSaveFailure(saved())}
+                  </p>
+                )}
+              </Show>
 
               <Show
                 when={(() => {
