@@ -26,14 +26,11 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
   border-radius: var(--radius-sm);
   font-family: var(--font-mono);
   font-size: 0.85rem;
+  min-height: 20rem;
   overflow: hidden;
 }
 
-.editor :global(.cm-editor) {
-  min-height: 20rem;
-}
-
-.editor :global(.cm-editor.cm-focused) {
+.editor:focus-within {
   outline: 3px solid var(--accent-soft);
 }
 

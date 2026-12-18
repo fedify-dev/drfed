@@ -61,9 +61,14 @@ const byteOrderMarkRemoved = Annotation.define<boolean>();
 
 // CodeMirror's own theme assumes a light page, which leaves a black caret
 // and a light gutter in dark mode, so the editor takes the page's colors.
+// The content and the gutters fill the box, so that a click anywhere in it
+// lands in the editor rather than on an empty area below the last line.
+// The box draws the focus ring, since it clips the editor's own outline.
 const editorTheme: Extension = EditorView.theme({
   "&": { color: "var(--ink)", backgroundColor: "var(--surface-2)" },
+  "&.cm-focused": { outline: "none" },
   ".cm-content": { caretColor: "var(--ink)" },
+  ".cm-content, .cm-gutter": { minHeight: "20rem" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--ink)" },
   ".cm-gutters": {
     backgroundColor: "var(--surface-2)",
