@@ -16,6 +16,7 @@
 
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { json } from "@codemirror/lang-json";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import {
   type Diagnostic,
   lintGutter,
@@ -24,6 +25,7 @@ import {
 } from "@codemirror/lint";
 import { Annotation, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
+import { tags } from "@lezer/highlight";
 import { createEffect, onCleanup, onMount, untrack } from "solid-js";
 
 import type { RawDiagnostic } from "~/raw-json.ts";
@@ -56,6 +58,33 @@ const toDiagnostics = (
   }));
 
 const byteOrderMarkRemoved = Annotation.define<boolean>();
+
+// CodeMirror's own theme assumes a light page, which leaves a black caret
+// and a light gutter in dark mode, so the editor takes the page's colors.
+const editorTheme: Extension = EditorView.theme({
+  "&": { color: "var(--ink)", backgroundColor: "var(--surface-2)" },
+  ".cm-content": { caretColor: "var(--ink)" },
+  ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--ink)" },
+  ".cm-gutters": {
+    backgroundColor: "var(--surface-2)",
+    color: "var(--ink-faint)",
+    borderRight: "1px solid var(--line)",
+  },
+  ".cm-activeLineGutter": { backgroundColor: "transparent" },
+});
+
+const jsonHighlighting: Extension = syntaxHighlighting(
+  HighlightStyle.define([
+    { tag: tags.propertyName, color: "var(--accent-strong)" },
+    { tag: tags.string, color: "var(--success)" },
+    { tag: tags.number, color: "var(--warning)" },
+    { tag: [tags.bool, tags.null], color: "var(--accent)" },
+    {
+      tag: [tags.separator, tags.brace, tags.squareBracket],
+      color: "var(--ink-soft)",
+    },
+  ]),
+);
 
 // A byte order mark that leads pasted text is an artifact of copying from a
 // file.  Removing it in the paste's own transaction lets one undo restore
@@ -104,6 +133,8 @@ export default function RawJsonEditor(props: RawJsonEditorProps) {
           lineNumbers(),
           history(),
           json(),
+          jsonHighlighting,
+          editorTheme,
           lintGutter(),
           removePastedByteOrderMark,
           EditorView.lineWrapping,

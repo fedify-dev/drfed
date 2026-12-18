@@ -540,6 +540,9 @@ importers:
       '@codemirror/lang-json':
         specifier: ^6.0.2
         version: 6.0.2
+      '@codemirror/language':
+        specifier: ^6.13.1
+        version: 6.13.1
       '@codemirror/lint':
         specifier: ^6.9.8
         version: 6.9.8
@@ -567,6 +570,9 @@ importers:
       '@kobalte/core':
         specifier: ^0.13.13
         version: 0.13.13(solid-js@1.9.17)
+      '@lezer/highlight':
+        specifier: ^1.2.5
+        version: 1.2.5
       '@solidjs/meta':
         specifier: ^0.29.8
         version: 0.29.8(solid-js@1.9.17)
