@@ -28,7 +28,7 @@ import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { createEffect, onCleanup, onMount, untrack } from "solid-js";
 
-import type { RawDiagnostic } from "~/raw-json.ts";
+import { type RawDiagnostic, formatRawJson } from "~/raw-json.ts";
 
 import styles from "~/styles/raw.module.css";
 
@@ -43,6 +43,17 @@ export interface RawJsonEditorProps {
   readonly onChange: (text: string) => void;
   /** Called after a paste whose leading byte order mark was removed. */
   readonly onByteOrderMarkRemoved: () => void;
+  /** Called once the editor is mounted, with what the page may ask of it. */
+  readonly onReady: (editor: RawJsonEditorHandle) => void;
+}
+
+/** What the page can ask of a mounted editor. */
+export interface RawJsonEditorHandle {
+  /**
+   * Reindents the text in one undoable edit.  Returns false, changing
+   * nothing, when the text is not valid JSON.
+   */
+  readonly format: () => boolean;
 }
 
 const toDiagnostics = (
@@ -58,6 +69,21 @@ const toDiagnostics = (
   }));
 
 const byteOrderMarkRemoved = Annotation.define<boolean>();
+
+// Formatting rewrites only whitespace between tokens; see formatRawJson().
+const formatDocument = (view: EditorView): boolean => {
+  const text = view.state.doc.toString();
+  const formatted = formatRawJson(text);
+  if (formatted === undefined) return false;
+  if (formatted !== text) {
+    view.dispatch({
+      changes: { from: 0, to: text.length, insert: formatted },
+      userEvent: "input.format",
+      scrollIntoView: true,
+    });
+  }
+  return true;
+};
 
 // CodeMirror's own theme assumes a light page, which leaves a black caret
 // and a light gutter in dark mode, so the editor takes the page's colors.
@@ -130,6 +156,7 @@ export default function RawJsonEditor(props: RawJsonEditorProps) {
     const label = untrack(() => props.label);
     const onChange = untrack(() => props.onChange);
     const onByteOrderMarkRemoved = untrack(() => props.onByteOrderMarkRemoved);
+    const onReady = untrack(() => props.onReady);
     const view = new EditorView({
       parent,
       state: EditorState.create({
@@ -143,7 +170,20 @@ export default function RawJsonEditor(props: RawJsonEditorProps) {
           lintGutter(),
           removePastedByteOrderMark,
           EditorView.lineWrapping,
-          keymap.of([...defaultKeymap, ...historyKeymap, ...lintKeymap]),
+          keymap.of([
+            {
+              key: "Shift-Alt-f",
+              // Handled even when the text is not valid JSON, so that the
+              // keys never type a character instead.
+              run: (target) => {
+                formatDocument(target);
+                return true;
+              },
+            },
+            ...defaultKeymap,
+            ...historyKeymap,
+            ...lintKeymap,
+          ]),
           EditorView.contentAttributes.of({ "aria-label": label }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) onChange(update.state.doc.toString());
@@ -160,6 +200,16 @@ export default function RawJsonEditor(props: RawJsonEditorProps) {
       }),
     });
     let destroyed = false;
+    onReady({
+      format: () => {
+        if (destroyed) return false;
+        const formatted = formatDocument(view);
+        // A button press leaves the focus on the button; return it to the
+        // text so that the next key, such as undo, goes to the editor.
+        view.focus();
+        return formatted;
+      },
+    });
     createEffect(() => {
       const current = props.diagnostics;
       // The page computes findings from onChange, which runs inside an editor

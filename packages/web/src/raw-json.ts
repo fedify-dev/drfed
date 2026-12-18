@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-import { evaluate, parse } from "@humanwhocodes/momoa";
+import { evaluate, parse, tokenize } from "@humanwhocodes/momoa";
 
 /** The source keys and list indexes leading to a value; `[]` is the root. */
 export type FieldPath = readonly (string | number)[];
@@ -100,4 +100,57 @@ export function parseRawJson(text: string): RawParseResult {
       message: `The document must be a JSON object, not ${description}.`,
     },
   };
+}
+
+const openers = new Set(["LBrace", "LBracket"]);
+const closers = new Set(["RBrace", "RBracket"]);
+
+/**
+ * Reindents valid JSON text by rewriting only the whitespace between its
+ * tokens.  Every token keeps its source text, so the formatted text has the
+ * same duplicate keys, number spellings, and string escapes as the input,
+ * which re-serializing the parsed value would lose.
+ * @param text The raw text.
+ * @param indent The indentation of one level.
+ * @returns The formatted text, or `undefined` when the text is not valid JSON.
+ */
+export function formatRawJson(text: string, indent = "  "): string | undefined {
+  try {
+    parse(text, { mode: "json" });
+  } catch {
+    return undefined;
+  }
+  const tokens = tokenize(text, { mode: "json", ranges: true });
+  let depth = 0;
+  let output = "";
+  const newline = () => `\n${indent.repeat(depth)}`;
+  for (const [index, token] of tokens.entries()) {
+    const [start, end] = token.range ?? [
+      token.loc.start.offset,
+      token.loc.end.offset,
+    ];
+    const source = text.slice(start, end);
+    const next = tokens[index + 1];
+    if (openers.has(token.type)) {
+      output += source;
+      if (next !== undefined && !closers.has(next.type)) {
+        depth += 1;
+        output += newline();
+      }
+    } else if (closers.has(token.type)) {
+      const previous = tokens[index - 1];
+      if (previous !== undefined && !openers.has(previous.type)) {
+        depth -= 1;
+        output += newline();
+      }
+      output += source;
+    } else if (token.type === "Comma") {
+      output += `${source}${newline()}`;
+    } else if (token.type === "Colon") {
+      output += `${source} `;
+    } else {
+      output += source;
+    }
+  }
+  return output;
 }
