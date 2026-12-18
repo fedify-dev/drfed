@@ -33,6 +33,7 @@ import {
   useRelayEnvironment,
 } from "solid-relay";
 
+import type { RawJsonEditorHandle } from "~/components/RawJsonEditor.tsx";
 import { showToast } from "~/components/Toast.tsx";
 import { actorLabel } from "~/label.ts";
 import { type RawDiagnostic, parseRawJson } from "~/raw-json.ts";
@@ -220,6 +221,7 @@ export default function CreateRawPage(props: RouteSectionProps) {
   const [kind, setKind] = createSignal<Kind>("object");
 
   const [text, setText] = createSignal("");
+  const [editor, setEditor] = createSignal<RawJsonEditorHandle>();
   const parsed = createMemo(() => parseRawJson(text()));
   const localDiagnostics = (): readonly RawDiagnostic[] => {
     const result = parsed();
@@ -397,6 +399,7 @@ export default function CreateRawPage(props: RouteSectionProps) {
                 label="JSON-LD document"
                 diagnostics={localDiagnostics()}
                 onChange={setText}
+                onReady={setEditor}
                 onByteOrderMarkRemoved={() => {
                   showToast(
                     "Removed the byte order mark at the start of the pasted text.",
@@ -428,15 +431,29 @@ export default function CreateRawPage(props: RouteSectionProps) {
                       : ` (${serverDiagnostics().length} warnings)`}
                   </Show>
                 </output>
-                <button
-                  class={styles.button}
-                  type="submit"
-                  disabled={
-                    !parsed().ok || selectedActor() === null || isValidating()
-                  }
-                >
-                  {isValidating() ? "Validating…" : "Validate"}
-                </button>
+                <div class={rawStyles.actions}>
+                  <button
+                    class={`${objectStyles.reset} ${rawStyles.format}`}
+                    type="button"
+                    title="Shift+Alt+F"
+                    aria-keyshortcuts="Shift+Alt+F"
+                    disabled={
+                      editor() === undefined || state() === "Invalid JSON"
+                    }
+                    onClick={() => editor()?.format()}
+                  >
+                    Format
+                  </button>
+                  <button
+                    class={styles.button}
+                    type="submit"
+                    disabled={
+                      !parsed().ok || selectedActor() === null || isValidating()
+                    }
+                  >
+                    {isValidating() ? "Validating…" : "Validate"}
+                  </button>
+                </div>
               </div>
 
               <Show
