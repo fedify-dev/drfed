@@ -46,10 +46,16 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
     "@drfed/graphql": "workspace:*",
     "@drfed/search-query": "workspace:*",
     "@faker-js/faker": "catalog:",
     "@formisch/solid": "1.0.0",
+    "@humanwhocodes/momoa": "^3.3.16",
     "@kobalte/core": "^0.13.13",
     "@solidjs/meta": "^0.29.8",
     "@solidjs/router": "^1.0.0",
