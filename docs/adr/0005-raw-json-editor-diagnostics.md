@@ -1,5 +1,6 @@
 ---
 added: 2026-12-17
+updated: 2026-12-18
 decision-makers:
   - name: Hyeonseo Kim
     email: gaebalgom@fedify.org
@@ -8,8 +9,8 @@ decision-makers:
     github: dodok8
 ---
 
-ADR 0005: Parsing and diagnostics of the raw JSON editor
-========================================================
+ADR 0005: The raw JSON editor
+=============================
 
 Context and problem
 -------------------
@@ -37,6 +38,11 @@ needs a parser with source ranges.  A `FieldPath` names a place in the value,
 not in the text, so the editor needs to map paths back to ranges in the text
 the user typed.
 
+[#141] also asks for saving and for formatting that is explained rather than
+implied.  A debugging tool has to show what the user wrote, including
+duplicate keys and number spellings that a parsed value cannot carry, so
+formatting must not go through the parsed value.
+
 [#141]: https://github.com/fedify-dev/drfed/issues/141
 [#206]: https://github.com/fedify-dev/drfed/pull/206
 
@@ -46,9 +52,10 @@ Decision
 
 The raw editor uses [CodeMirror 6] for editing and [Momoa] in `json` mode as
 the authority on JSON syntax.  Semantic validation comes only from the server,
-through `previewLocalCreate`.  This record covers parsing and diagnostics; the
-raw-to-form handoff ([#140]), sending ([#145]), and durable drafts ([#144]) are
-out of its scope.
+through `previewLocalCreate`, and saving goes only through `commitLocalCreate`
+with a preview's token.  This record covers parsing, diagnostics, formatting,
+and saving; the raw-to-form handoff ([#140]), sending ([#145]), and durable
+drafts ([#144]) are out of its scope.
 
 [CodeMirror 6]: https://codemirror.net/
 [Momoa]: https://github.com/humanwhocodes/momoa
@@ -63,6 +70,12 @@ The editor uses `@codemirror/view`, `@codemirror/state`,
 without the `codemirror` meta package's `basicSetup`.  Only the route that
 hosts the editor loads it, lazily.  `EditorView` needs a DOM, so the editor
 mounts on the client only.
+
+`@codemirror/language` and `@lezer/highlight` color property names, strings,
+numbers, Booleans and `null`, and punctuation with a highlight style that uses
+the page's colors.  An editor theme gives the text, the caret, and the gutters
+the page's colors too, and lets the content and the gutters fill the editor's
+box, so that a click anywhere in it starts editing.
 
 ### Pipeline
 
@@ -91,6 +104,8 @@ mounts on the client only.
     last member is indexed, matching the value.
 6.  *Server validation.*  The editor calls `previewLocalCreate` only when the
     user presses a Validate button.
+7.  *Save.*  The editor calls `commitLocalCreate` only when the user presses a
+    Save button, which is enabled only in the *Validated* state.
 
 ### Diagnostics
 
@@ -122,16 +137,39 @@ The path index places a server path:
 
 ### States
 
-The editor shows one of four states:
+The editor shows one of five states:
 
  -  *Invalid JSON*: there is a syntax error.
  -  *Not validated*: the JSON parses; only local diagnostics are shown.
  -  *Validated*: the last preview of this exact text returned no errors.
     Warnings are counted.
  -  *Rejected*: the last preview of this exact text returned errors.
+ -  *Saved*: the last save of this exact input succeeded.  Validating and
+    saving are disabled until the input changes.
 
-Any edit discards server diagnostics and returns to *Not validated*.  Local
-checks alone never show *Validated*.
+A preview or a save holds only for the text, the actor, and the kind it was
+made from.  Any change to one of them discards server diagnostics and returns
+to *Not validated*, and a response that arrives after a newer request is
+dropped.  Local checks alone never show *Validated*.
+
+### Formatting
+
+A Format command, on a button and on Shift+Alt+F, reindents valid JSON in one
+undoable edit.  It rewrites only the whitespace between Momoa's tokens and
+copies the source text of every token, so the formatted text has the same
+duplicate keys, number spellings, and string escapes as before.  It runs only
+when the user asks, never on paste, and leaves invalid JSON as it is.
+
+### Saving
+
+Save sends `commitLocalCreate` the exact input the last preview read, with that
+preview's token.  A success shows the saved resource's IRI with a link to its
+page on the instance.  A `LocalWriteFailure` is shown with its `code` and
+discards the preview, so that the user validates again, except for
+`concurrent_write`, which the server allows to retry with the same preview.
+When no answer arrives, the editor says that the save may have happened and
+keeps the preview.  Every outcome is also told in a toast, even after the page
+is left.
 
 ### Resource declaration
 
@@ -142,9 +180,24 @@ embedded in its parent.
 
 ### Code layout
 
-The parser, checks, path index, and placement are a pure module in
+The parser, checks, formatter, path index, and placement are a pure module in
 `@drfed/web`, exported as a subpath so that tests import it through the
 package.  The CodeMirror component is a thin adapter over it.
+
+### First implementation
+
+The first implementation leaves out these parts, which remain the intended
+design:
+
+ -  The duplicate key and number warnings of step 3.  A root that is not an
+    object is an error as described.
+ -  The path index of step 5 and the placement of server diagnostics.  Server
+    diagnostics are listed below the editor with their paths, and a
+    `LocalWriteFailure` is shown with its `code` and message rather than as a
+    `permission` diagnostic.
+ -  The `kind` suggestion.  The kind starts as `object`.
+ -  The subpath export.  The pure module stays internal until the first test
+    that imports it is added.
 
 
 Rationale
@@ -192,6 +245,26 @@ Removing a leading byte order mark on paste fixes a common artifact of copying
 from files without changing content.  Undo restores it in one step, so the
 removal is never silent or permanent.
 
+Printing the parsed value, with `JSON.stringify()` or Momoa's `print()`, would
+drop duplicate keys and rewrite numbers such as `12345678901234567890` and
+`1.0` and escapes such as `\u00e9`.  Copying each token's source text keeps
+the document as it was written, and changing only whitespace keeps the
+formatter simple enough to check: the tokens and the value stay the same, and
+formatting the result again changes nothing.  Running it only on request keeps
+the pasted text until the user asks to change it.
+
+Committing the input the last preview read, rather than the current text,
+makes what is saved exactly what was validated.  The preview allocated the
+resources' IRIs, and its token ties the commit to them, so committing the same
+preview again after a lost answer reports `resource_conflict` instead of
+saving a second resource.
+
+CodeMirror's default highlight style and theme have fixed colors for a light
+page, which left a black caret and a light gutter in the page's dark scheme.
+The highlight style and the editor theme therefore use the page's CSS
+variables.  Both added packages were already installed through
+`@codemirror/lang-json`.
+
 Declaring only the root keeps the first version within [#141]'s title, which is
 about building rather than editing resources, while still saving an activity
 with a nested object and its extension fields intact.
@@ -231,6 +304,12 @@ Alternatives considered
     blur the meaning of *Validated*.
  -  *Reporting a pasted byte order mark as a syntax error with a fix.*  It adds
     a step for an artifact that carries no meaning.
+ -  *Formatting by printing the parsed value.*  It loses duplicate keys, number
+    spellings, and escapes, as described in the rationale.
+ -  *Formatting on paste.*  It would change the pasted text without being asked
+    and blur the line between what the user wrote and a normalized form.
+ -  *Saving the current text with a fresh preview in one step.*  The saved
+    documents could differ from the ones the user validated.
 
 
 Discussion history
@@ -241,5 +320,8 @@ Discussion history
     semantic diagnostics of `validateDocument()` and `prepareDocument()` to
     field paths.
  -  [#206] exposed `previewLocalCreate` and `commitLocalCreate` in GraphQL.
+ -  [#214] implements the first version of the editor and adds formatting and
+    saving.
 
 [#141-plan]: https://github.com/fedify-dev/drfed/issues/141#issuecomment-6736620947
+[#214]: https://github.com/fedify-dev/drfed/pull/214
