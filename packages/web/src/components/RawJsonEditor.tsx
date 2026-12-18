@@ -22,7 +22,7 @@ import {
   lintKeymap,
   setDiagnostics,
 } from "@codemirror/lint";
-import { EditorState } from "@codemirror/state";
+import { Annotation, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { createEffect, onCleanup, onMount, untrack } from "solid-js";
 
@@ -39,6 +39,8 @@ export interface RawJsonEditorProps {
   readonly diagnostics: readonly RawDiagnostic[];
   /** Called with the whole text after every change. */
   readonly onChange: (text: string) => void;
+  /** Called after a paste whose leading byte order mark was removed. */
+  readonly onByteOrderMarkRemoved: () => void;
 }
 
 const toDiagnostics = (
@@ -53,6 +55,33 @@ const toDiagnostics = (
     message: finding.message,
   }));
 
+const byteOrderMarkRemoved = Annotation.define<boolean>();
+
+// A byte order mark that leads pasted text is an artifact of copying from a
+// file.  Removing it in the paste's own transaction lets one undo restore
+// the text before the paste.  Only a paste is changed: a mark typed or
+// dropped in stays, and so does one inside the pasted text.
+const removePastedByteOrderMark: Extension = EditorState.transactionFilter.of(
+  (transaction) => {
+    if (!transaction.isUserEvent("input.paste")) return transaction;
+    const removals: { from: number; to: number }[] = [];
+    transaction.changes.iterChanges((_fromA, _toA, fromB, _toB, inserted) => {
+      if (inserted.sliceString(0, 1) === "\uFEFF") {
+        removals.push({ from: fromB, to: fromB + 1 });
+      }
+    });
+    if (removals.length === 0) return transaction;
+    return [
+      transaction,
+      {
+        changes: removals,
+        sequential: true,
+        annotations: byteOrderMarkRemoved.of(true),
+      },
+    ];
+  },
+);
+
 /**
  * A CodeMirror editor for raw JSON.  It owns no parsing or validation: the
  * page reads the text it reports and passes back what to show on it.
@@ -66,6 +95,7 @@ export default function RawJsonEditor(props: RawJsonEditorProps) {
     if (parent === undefined) return;
     const label = untrack(() => props.label);
     const onChange = untrack(() => props.onChange);
+    const onByteOrderMarkRemoved = untrack(() => props.onByteOrderMarkRemoved);
     const view = new EditorView({
       parent,
       state: EditorState.create({
@@ -75,11 +105,20 @@ export default function RawJsonEditor(props: RawJsonEditorProps) {
           history(),
           json(),
           lintGutter(),
+          removePastedByteOrderMark,
           EditorView.lineWrapping,
           keymap.of([...defaultKeymap, ...historyKeymap, ...lintKeymap]),
           EditorView.contentAttributes.of({ "aria-label": label }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) onChange(update.state.doc.toString());
+            if (
+              update.transactions.some(
+                (transaction) =>
+                  transaction.annotation(byteOrderMarkRemoved) === true,
+              )
+            ) {
+              onByteOrderMarkRemoved();
+            }
           }),
         ],
       }),

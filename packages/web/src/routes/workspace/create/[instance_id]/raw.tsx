@@ -33,6 +33,7 @@ import {
   useRelayEnvironment,
 } from "solid-relay";
 
+import { showToast } from "~/components/Toast.tsx";
 import { actorLabel } from "~/label.ts";
 import { type RawDiagnostic, parseRawJson } from "~/raw-json.ts";
 
@@ -396,6 +397,12 @@ export default function CreateRawPage(props: RouteSectionProps) {
                 label="JSON-LD document"
                 diagnostics={localDiagnostics()}
                 onChange={setText}
+                onByteOrderMarkRemoved={() => {
+                  showToast(
+                    "Removed the byte order mark at the start of the pasted text.",
+                    "success",
+                  );
+                }}
                 fallback={<div class={rawStyles.editor} aria-busy="true" />}
               />
 
