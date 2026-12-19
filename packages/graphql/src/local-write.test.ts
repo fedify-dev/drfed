@@ -390,7 +390,7 @@ describe("Mutation.previewLocalCreate and commitLocalCreate", () => {
     });
   });
 
-  it("tells unsupported forms, server-owned conflicts, and unavailable sources apart", async () => {
+  it("tells unsupported forms, server-owned conflicts, remote identities, and unavailable sources apart", async () => {
     await withTestHarness(async (harness) => {
       const api = await client(harness);
       await seedLocalActor(harness.db);
@@ -413,6 +413,24 @@ describe("Mutation.previewLocalCreate and commitLocalCreate", () => {
           input({ ...NOTE, attributedTo: "https://remote.example/users/bob" }),
           "invalid_document",
           [["server_owned_field_conflict", ["attributedTo"]]],
+        ],
+        // A Create may not carry a Note attributed to someone else that DrFed
+        // does not know (ADR 0002).
+        [
+          input(
+            {
+              "@context": AS,
+              type: "Create",
+              object: {
+                type: "Note",
+                attributedTo: "https://remote.example/users/bob",
+                content: "forged",
+              },
+            },
+            [{ path: [], kind: "activity" }],
+          ),
+          "invalid_document",
+          [["unauthorized_remote_identity", ["object", "attributedTo"]]],
         ],
         [
           input(
