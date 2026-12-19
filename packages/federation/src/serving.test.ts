@@ -136,6 +136,22 @@ async function save(
   return resources.at(-1)!;
 }
 
+/**
+ * Registers a remote resource as one DrFed has received, so that a local
+ * write may embed a copy of it (ADR 0002).
+ */
+async function receive(
+  db: Database,
+  iri: string,
+  kind: "actor" | "object" | "activity",
+) {
+  const resource = await ensureResource(db, iri);
+  await db
+    .update(schema.resources)
+    .set({ kind })
+    .where(eq(schema.resources.id, resource.id));
+}
+
 async function head(db: Database, id: Uuid) {
   const revision = await loadCurrentResourceRevision(db, id);
   assert.ok(revision != null);
@@ -405,6 +421,8 @@ describe("federation reads of saved activities", () => {
     nested?: NewResource[];
     route: "creates" | "activities";
     check?: (body: Record<string, unknown>) => void;
+    /** Remote documents the fixture embeds, as DrFed has received them. */
+    received?: readonly (readonly [string, "object" | "activity"])[];
   }[] = [
     {
       name: "Create with an embedded Note",
@@ -470,6 +488,7 @@ describe("federation reads of saved activities", () => {
       route: "activities",
       check: (body) =>
         assert.equal((body.object as { actor: unknown }).actor, BOB),
+      received: [["https://remote.example/follows/1", "activity"]],
     },
     {
       name: "Add to a collection target",
@@ -521,10 +540,13 @@ describe("federation reads of saved activities", () => {
       route: "activities",
     },
   ];
-  for (const { name, document, nested, route, check } of fixtures) {
+  for (const { name, document, nested, route, check, received } of fixtures) {
     it(`serves ${name} as saved, without blind recipients`, async () => {
       await withFederation(async (harness) => {
         const env = await setUp(harness);
+        for (const [iri, kind] of received ?? []) {
+          await receive(harness.db, iri, kind);
+        }
         const saved = await save(env, document, "activity", {
           ...(nested == null ? {} : { nested }),
         });
@@ -1344,6 +1366,8 @@ describe("embedded documents and implicit contexts", () => {
         "activity",
         { nested: [{ path: ["object"], kind: "activity" }] },
       );
+      // The Announce embeds a remote Delete DrFed has received.
+      await receive(harness.db, "https://remote.example/deletes/1", "activity");
       const announce = await save(
         env,
         {
@@ -1375,6 +1399,8 @@ describe("embedded documents and implicit contexts", () => {
   it("applies the rules of embedded documents to node objects in extension values", async () => {
     await withFederation(async (harness) => {
       const env = await setUp(harness);
+      // One quoted Note copies a remote Note DrFed has received.
+      await receive(harness.db, "https://remote.example/notes/1", "object");
       const like = (quoted: JsonObject | JsonObject[]): JsonObject => ({
         "@context": [
           AS,
@@ -1540,10 +1566,12 @@ describe("embedded documents and implicit contexts", () => {
         ]),
         "activity",
       );
-      // So does an activity about it, unless that is its Delete.
+      // So does an activity about it, unless that is its Delete.  The quoted
+      // activities are the acting actor's, since a made-up activity of a
+      // remote actor is refused (ADR 0002).
       const liking = await save(
         env,
-        like({ type: "Like", actor: BOB, object: note.iri }),
+        like({ type: "Like", actor: ACTOR_IRI, object: note.iri }),
         "activity",
       );
       const deleting = await save(
@@ -1560,7 +1588,7 @@ describe("embedded documents and implicit contexts", () => {
         env,
         like({
           type: "Like",
-          actor: BOB,
+          actor: ACTOR_IRI,
           object: {
             type: "Link",
             id: "https://remote.example/links/1",

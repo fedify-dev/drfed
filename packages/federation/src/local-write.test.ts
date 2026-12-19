@@ -855,7 +855,8 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
         );
       }
       // A reference names what a Link embedded elsewhere with its id does.
-      for (const [request, path] of [
+      // A remote Link id is an identity on another host too (ADR 0002).
+      for (const [request, path, ...remote] of [
         [
           create(
             {
@@ -867,6 +868,7 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
             [{ path: [], kind: "activity" }],
           ),
           ["target", "href"],
+          ["unauthorized_remote_identity", ["object", "attributedTo"]],
         ],
         [
           create(
@@ -882,6 +884,7 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
             [{ path: [], kind: "activity" }],
           ),
           ["ex:quoted", 1, "href"],
+          ["unauthorized_remote_identity", ["ex:quoted", 0, "attributedTo"]],
         ],
         ...[{ id: "_:author" }, "_:author"].map(
           (author) =>
@@ -910,7 +913,7 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
                 .filter(({ category }) => category === "authority")
                 .map(({ reason, path: found }) => [reason, found])
             : outcome.error.type,
-          [["unauthorized_local_identity", path]],
+          [["unauthorized_local_identity", path], ...remote],
         );
       }
       // A Link whose href is its own id claims it through both; each path
@@ -1051,23 +1054,6 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
           },
           [["unauthorized_remote_identity", ["object", "attributedTo", "id"]]],
         ],
-        [
-          {
-            "@context": AS,
-            type: "Create",
-            object: {
-              type: "Note",
-              attributedTo: { type: "Link", href: BOB },
-              content: "forged",
-            },
-          },
-          [
-            [
-              "unauthorized_remote_identity",
-              ["object", "attributedTo", "href"],
-            ],
-          ],
-        ],
         // A new resource's attribution property that the server does not own.
         [
           {
@@ -1114,7 +1100,19 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
       );
       await save(
         env,
-        create({ ...NOTE, inReplyTo: "https://remote.example/notes/unknown" }),
+        asActivity({
+          "@context": AS,
+          type: "Like",
+          object: "https://remote.example/notes/unknown",
+        }),
+      );
+      // A node object with nothing but an id and a type is a reference too.
+      await save(
+        env,
+        create({
+          ...NOTE,
+          to: [{ id: "https://remote.example/users/carol", type: "Person" }],
+        }),
       );
     });
   });
