@@ -89,6 +89,8 @@ export const DIAGNOSTIC_REASONS = {
   property_not_applicable: { category: "vocabulary", severity: "error" },
   invalid_context: { category: "vocabulary", severity: "error" },
   unauthorized_local_identity: { category: "authority", severity: "error" },
+  unauthorized_remote_identity: { category: "authority", severity: "error" },
+  unknown_remote_resource: { category: "authority", severity: "error" },
   server_owned_field_conflict: { category: "authority", severity: "error" },
   source_unavailable: { category: "authority", severity: "error" },
   context_unavailable_offline: { category: "support", severity: "error" },
@@ -169,11 +171,32 @@ export interface DocumentValidationResult {
   readonly changes: readonly NormalizationChange[];
 }
 
+/**
+ * Why server code denies a path.  The remote reasons follow ADR 0002: an
+ * identity on another host in a document DrFed does not know, and an
+ * embedded remote `id` that is not a resource DrFed knows.
+ */
+export type AuthorityReason =
+  | "unauthorized_local_identity"
+  | "unauthorized_remote_identity"
+  | "unknown_remote_resource";
+
+const AUTHORITY_MESSAGES: Readonly<Record<AuthorityReason, string>> = {
+  unauthorized_local_identity:
+    "The server denied use of this local identity for the requested operation.",
+  unauthorized_remote_identity:
+    "This identity is on another server; it may be used only in a document DrFed already knows.",
+  unknown_remote_resource:
+    "DrFed does not know this remote resource, so it cannot be embedded.",
+};
+
 /** A permission outcome established by server code, not by document content. */
 export interface DocumentAuthority {
   readonly allowed: boolean;
   /** Original document location; use [] for an operation-level denial. */
   readonly path: FieldPath;
+  /** Why a denied path is denied; `unauthorized_local_identity` if omitted. */
+  readonly reason?: AuthorityReason;
 }
 
 /** An authoritative creation value allocated by the caller, never the editor. */
@@ -2490,7 +2513,9 @@ function checkPreparationOptions(options: DocumentPreparationOptions): void {
       (outcome) =>
         outcome == null ||
         typeof outcome.allowed !== "boolean" ||
-        !validPath(outcome.path),
+        !validPath(outcome.path) ||
+        (outcome.reason !== undefined &&
+          !Object.hasOwn(AUTHORITY_MESSAGES, outcome.reason)),
     ) ||
     !Array.isArray(options.serverOwnedFields) ||
     options.serverOwnedFields.some(
@@ -2720,11 +2745,8 @@ export function prepareDocument(
   );
   for (const outcome of options.authority) {
     if (!outcome.allowed) {
-      reporter.report(
-        "unauthorized_local_identity",
-        [...outcome.path],
-        "The server denied use of this local identity for the requested operation.",
-      );
+      const reason = outcome.reason ?? "unauthorized_local_identity";
+      reporter.report(reason, [...outcome.path], AUTHORITY_MESSAGES[reason]);
     }
   }
   let result = reporter.result();

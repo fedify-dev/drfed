@@ -16,10 +16,12 @@
 
 import {
   ADDRESSING_PROPERTIES,
+  type AuthorityReason,
   DIAGNOSTIC_REASONS,
   type Diagnostic,
   type DocumentAuthority,
   type DocumentNode,
+  type ExtensionNode,
   type FieldPath,
   type JsonValue,
   type NormalizationChange,
@@ -306,16 +308,47 @@ function resourceIri(
 const isInstanceIri = (iri: string, rootOrigin: URL): boolean =>
   URL.canParse(iri) && classifyHost(new URL(iri), rootOrigin) === "instance";
 
+// Any absolute IRI off DrFed instance hosts, not a blank node identifier.
+const isRemoteIri = (iri: string, rootOrigin: URL): boolean =>
+  !iri.startsWith("_:") && URL.canParse(iri) && !isInstanceIri(iri, rootOrigin);
+
+// The document that embeds the document at a path, past list indexes.
+function containerPath(path: FieldPath): FieldPath {
+  let end = path.length;
+  while (end > 0 && typeof path[end - 1] === "number") end -= 1;
+  return path.slice(0, Math.max(0, end - 1));
+}
+
 /**
- * Finds identity claims on DrFed instance hosts in documents that are not
- * new resources, and in the node objects of their extension values, which
- * federation reads serve too: `actor` and `attributedTo` values, including
- * the `id` or `href` of a document embedded there and the `href` of a `Link`
- * embedded elsewhere with the `id` one names, which must be actors of the
- * acting actor's instance, and other `id` values, which must be registered
- * or allocated in this write.  Values are compared as the
- * context resolves them, so aliases and compact IRIs cannot hide a claim.
- * @returns The denied claims' paths, each once.
+ * Whether a remote `id` names a document that states something about it.  A
+ * node object with nothing but an `id` and types is a reference, like an IRI,
+ * and a `Link` is no resource; neither copies a resource, so ADR 0002 does
+ * not require it to be known.
+ * @returns Whether the node's remote `id` must be a registered resource.
+ */
+function copiesResource(node: DocumentNode | ExtensionNode): boolean {
+  if (node.kind === "link") return false;
+  if ("extensionProperties" in node && node.extensionProperties.length > 0) {
+    return true;
+  }
+  return [...node.properties.keys()].some(
+    (property) => property !== "id" && property !== "type",
+  );
+}
+
+/**
+ * Finds identity claims in documents that are not new resources, and in the
+ * node objects of their extension values, which federation reads serve too:
+ * `actor` and `attributedTo` values, including the `id` or `href` of a
+ * document embedded there and the `href` of a `Link` embedded elsewhere with
+ * the `id` one names, and other `id` values.  On a DrFed instance host, an
+ * actor claim must be an actor of the acting actor's instance, and an `id`
+ * must be registered or allocated in this write.  Elsewhere, following
+ * ADR 0002, an actor claim is allowed only in a document whose `id` is a
+ * registered resource, and an `id` must be registered.  Values are compared
+ * as the context resolves them, so aliases and compact IRIs cannot hide a
+ * claim.
+ * @returns The denied claims' paths with their reasons, each path once.
  */
 export async function deniedClaims(
   nodes: readonly DocumentNode[],
@@ -326,10 +359,33 @@ export async function deniedClaims(
 ): Promise<DocumentAuthority[]> {
   const actors: { iri: string; path: FieldPath }[] = [];
   const ids: { iri: string; path: FieldPath }[] = [];
+  // A remote actor claim is judged by the id of the document making it.
+  const remoteActors: {
+    iri: string;
+    path: FieldPath;
+    claimant: string | undefined;
+  }[] = [];
+  const remoteIds: { iri: string; path: FieldPath }[] = [];
   const described = [
     ...nodes,
     ...nodes.flatMap(({ extensions }) => extensions),
   ];
+  const byPath = new Map(described.map((node) => [pathKey(node.path), node]));
+  // The id a document stands for, unless this write allocates it.
+  const standingId = (node: (typeof described)[number] | undefined) =>
+    node == null || created.has(pathKey(node.path))
+      ? undefined
+      : node.identifiers.find(({ property }) => property === "id")?.iri;
+  // An embedded actor's id or href is claimed by the document embedding it.
+  const claimantOf = (
+    node: (typeof described)[number],
+    property: string,
+  ): string | undefined =>
+    standingId(
+      property === "actor" || property === "attributedTo"
+        ? node
+        : byPath.get(pathKey(containerPath(node.path))),
+    );
   // A reference names what a Link the document embeds with its id does.
   const linked = Map.groupBy(
     described.flatMap((node) => {
@@ -366,21 +422,66 @@ export async function deniedClaims(
       (isActor ? actors : ids).push(
         ...claims.filter((claim) => isInstanceIri(claim.iri, rootOrigin)),
       );
+      const remote = claims.filter((claim) =>
+        isRemoteIri(claim.iri, rootOrigin),
+      );
+      if (!isActor) {
+        if (copiesResource(node)) remoteIds.push(...remote);
+        continue;
+      }
+      const claimant = claimantOf(node, property);
+      remoteActors.push(...remote.map((claim) => ({ ...claim, claimant })));
     }
   }
   const [localActors, registered] = await Promise.all([
     lookups.localActors([...new Set(actors.map(({ iri }) => iri))]),
-    lookups.registered([...new Set(ids.map(({ iri }) => iri))]),
+    lookups.registered([
+      ...new Set([
+        ...ids.map(({ iri }) => iri),
+        ...remoteIds.map(({ iri }) => iri),
+        ...remoteActors.flatMap(({ claimant }) =>
+          claimant == null ? [] : [claimant],
+        ),
+      ]),
+    ]),
   ]);
-  const denied = [
-    ...actors.filter(({ iri }) => !localActors.has(iri)),
-    ...ids.filter(({ iri }) => !registered.has(iri) && !allocated.has(iri)),
-  ];
-  // Several claims can reach one path, as a Link's own href and the href
-  // its id names; each is denied once.
-  return [
-    ...new Map(denied.map(({ path }) => [pathKey(path), path])).values(),
-  ].map((path) => ({ allowed: false, path }));
+  return denyOnce([
+    ...[
+      ...actors.filter(({ iri }) => !localActors.has(iri)),
+      ...ids.filter(({ iri }) => !registered.has(iri) && !allocated.has(iri)),
+    ].map(({ path }) => ({
+      path,
+      reason: "unauthorized_local_identity" as const,
+    })),
+    ...remoteActors
+      .filter(({ claimant }) => claimant == null || !registered.has(claimant))
+      .map(({ path }) => ({
+        path,
+        reason: "unauthorized_remote_identity" as const,
+      })),
+    ...remoteIds
+      .filter(({ iri }) => !registered.has(iri))
+      .map(({ path }) => ({
+        path,
+        reason: "unknown_remote_resource" as const,
+      })),
+  ]);
+}
+
+/**
+ * Several claims can reach one path, as a Link's own href and the href its
+ * id names; each path is denied once, for the first reason found.
+ * @returns One denied authority per path, in the order found.
+ */
+function denyOnce(
+  denied: readonly { path: FieldPath; reason: AuthorityReason }[],
+): DocumentAuthority[] {
+  const byPath = new Map<string, DocumentAuthority>();
+  for (const { path, reason } of denied) {
+    const key = pathKey(path);
+    if (!byPath.has(key)) byPath.set(key, { allowed: false, path, reason });
+  }
+  return [...byPath.values()];
 }
 
 /**

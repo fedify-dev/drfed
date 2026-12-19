@@ -142,9 +142,17 @@ elsewhere with the `id` a value names, must be an actor of the acting actor's
 instance, and an `id` there must be a registered resource of a known
 kind or one this write allocates. An IRI registered only because a document
 addressed or referred to it has the `unknown` kind and does not count. Other
-values are `unauthorized_local_identity` at their source paths. Remote
-identities are not checked; copying a remote representation proves nothing
-about it. Plain references, such as `object` or `target` IRIs, never request a
+values are `unauthorized_local_identity` at their source paths. Off DrFed
+instance hosts, following [ADR 0002](../adr/0002-remote-identity-claims.md),
+an actor claim is allowed only in a document whose `id` is a registered
+resource of a known kind, so that embedding a copy of a received document
+stays possible while a new document cannot speak for someone else; other
+claims are `unauthorized_remote_identity`. The remote `id` of an embedded
+document that states more than its `id` and types, other than a `Link`, must
+be a registered resource of a known kind, or it is an
+`unknown_remote_resource`.
+All three reasons are in the `authority` category of an `invalid_document`
+failure. Plain references, such as `object` or `target` IRIs, never request a
 write and are never fetched or modified.
 
 Resource descriptors name the root, `[]`, and optionally embedded documents
