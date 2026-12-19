@@ -1,5 +1,6 @@
 ---
 added: 2026-12-19
+updated: 2026-12-19
 decision-makers:
   - name: Hyeonseo Kim
     email: gaebalgom@fedify.org
@@ -60,7 +61,10 @@ already.  It applies to previews and commits of creations and to edits alike.
     on an activity, cannot name another host.
  -  The `id` of an embedded document on another host must be a registered
     resource of a known kind.  Otherwise it is an `unknown_remote_resource` at
-    its source path.
+    its source path.  A node object that states nothing but its `id` and
+    types is a reference, as an IRI is, and a `Link` is no resource, so
+    neither is checked this way; a `Link` that names an actor is still
+    checked as an actor claim.
 
 Claims are compared as the context resolves them, as the instance host check
 does, so aliases and compact IRIs cannot hide them.  Plain references, such as
