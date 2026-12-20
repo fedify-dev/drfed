@@ -151,6 +151,44 @@ PGlite.prototype.close = async function () {
   }
 });
 
+it("starts the delivery worker only once the server listens", async () => {
+  const { server, port } = await reservePort();
+  const dataPath = await mkdtemp(join(tmpdir(), "drfed-worker-"));
+  const preload = join(dataPath, "outbox-worker.mjs");
+  const startedMarker = join(dataPath, "outbox-worker-started");
+  // PGlite's outbox is the only in-process queue; the task queue is not one.
+  await writeFile(
+    preload,
+    `import { writeFileSync } from "node:fs";
+import { InProcessMessageQueue } from ${JSON.stringify(import.meta.resolve("@fedify/fedify"))};
+const listen = InProcessMessageQueue.prototype.listen;
+InProcessMessageQueue.prototype.listen = function (...args) {
+  writeFileSync(${JSON.stringify(startedMarker)}, "started");
+  return listen.apply(this, args);
+};
+`,
+  );
+  const failed = startServer(port, dataPath, preload);
+  let served: ReturnType<typeof startServer> | undefined;
+  try {
+    const [code] = await waitForExit(failed);
+    assert.equal(code, 1);
+    assert.match(failed.stderr(), /EADDRINUSE/u);
+    await assert.rejects(readFile(startedMarker), { code: "ENOENT" });
+
+    await closeServer(server);
+    served = startServer(port, dataPath, preload);
+    await waitForReady(served, port);
+    assert.equal(await readFile(startedMarker, "utf-8"), "started");
+  } finally {
+    failed.child.kill("SIGKILL");
+    served?.child.kill("SIGKILL");
+    if (server.listening) await closeServer(server);
+    if (served != null) await served.exited;
+    await rm(dataPath, { recursive: true, force: true });
+  }
+});
+
 it("closes the database when a later resource fails to initialize", async () => {
   const dataPath = await mkdtemp(join(tmpdir(), "drfed-partial-"));
   const preload = join(dataPath, "partial-failure.mjs");

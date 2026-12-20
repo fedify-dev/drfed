@@ -225,7 +225,7 @@ being converted to `Note`.
 Type detection uses Fedify's public registry and inheritance, with an explicit
 implemented-type set. `Link` and `Mention` use their exported classes because
 the installed registry excludes them. Models and federation share the catalog
-version of `@fedify/vocab` (currently 2.4.3); context data comes from the
+version of `@fedify/vocab` (currently 2.5); context data comes from the
 matching `@fedify/vocab-runtime`. Recognition by Fedify alone does not
 establish checker coverage. No vocabulary parser or full JSON-LD expansion runs
 here.

@@ -95,7 +95,7 @@ async function legacyObject(
     [actorId, instanceId],
   );
   await fixture.query(
-    "INSERT INTO objects (id, actor_id, type, content_html, document, deleted, fetched) VALUES ($1, $2, 'Note', 'first', $3::json, $4::timestamptz, $5)",
+    "INSERT INTO objects (id, actor_id, type, content_html, document, deleted, fetched) VALUES ($1, $2, 'Note', 'first', $3::text::json, $4::timestamptz, $5)",
     [
       objectId,
       actorId,
@@ -155,7 +155,7 @@ for (const backend of revisionBackends) {
         });
         // The expanded document can be queried by containment.
         const { rows } = await fixture.query<{ count: number }>(
-          "SELECT count(*)::int AS count FROM revision_expansions WHERE revision_id = $1 AND document @> $2::jsonb",
+          "SELECT count(*)::int AS count FROM revision_expansions WHERE revision_id = $1 AND document @> $2::text::jsonb",
           [revision.id, JSON.stringify([{ "@type": [`${AS_NS}Note`] }])],
         );
         assert.equal(rows[0]?.count, 1);

@@ -139,6 +139,103 @@ export const relations = defineRelations(schema, (r) => ({
       from: r.activityDeliveries.activityId,
       to: r.activities.id,
     }),
+    planDestination: r.one.deliveryPlanDestinations({
+      from: r.activityDeliveries.planDestinationId,
+      to: r.deliveryPlanDestinations.id,
+    }),
+  },
+  deliveryPlans: {
+    activity: r.one.resources({
+      from: r.deliveryPlans.activityId,
+      to: r.resources.id,
+      optional: false,
+    }),
+    revision: r.one.resourceRevisions({
+      from: r.deliveryPlans.revisionId,
+      to: r.resourceRevisions.id,
+      optional: false,
+    }),
+    actor: r.one.actors({
+      from: r.deliveryPlans.actorId,
+      to: r.actors.id,
+      optional: false,
+    }),
+    account: r.one.accounts({
+      from: r.deliveryPlans.accountId,
+      to: r.accounts.id,
+      optional: false,
+    }),
+    overrides: r.many.deliveryPlanOverrides({
+      from: r.deliveryPlans.id,
+      to: r.deliveryPlanOverrides.planId,
+    }),
+    destinations: r.many.deliveryPlanDestinations({
+      from: r.deliveryPlans.id,
+      to: r.deliveryPlanDestinations.planId,
+    }),
+    collections: r.many.deliveryPlanCollections({
+      from: r.deliveryPlans.id,
+      to: r.deliveryPlanCollections.planId,
+    }),
+    unresolvedTargets: r.many.deliveryPlanUnresolvedTargets({
+      from: r.deliveryPlans.id,
+      to: r.deliveryPlanUnresolvedTargets.planId,
+    }),
+    dispatch: r.one.activityDispatches({
+      from: r.deliveryPlans.id,
+      to: r.activityDispatches.planId,
+    }),
+  },
+  deliveryPlanOverrides: {
+    resource: r.one.resources({
+      from: r.deliveryPlanOverrides.resourceId,
+      to: r.resources.id,
+      optional: false,
+    }),
+  },
+  deliveryPlanDestinations: {
+    plan: r.one.deliveryPlans({
+      from: r.deliveryPlanDestinations.planId,
+      to: r.deliveryPlans.id,
+      optional: false,
+    }),
+    recipients: r.many.deliveryPlanRecipients({
+      from: r.deliveryPlanDestinations.id,
+      to: r.deliveryPlanRecipients.destinationId,
+    }),
+    deliveries: r.many.activityDeliveries({
+      from: r.deliveryPlanDestinations.id,
+      to: r.activityDeliveries.planDestinationId,
+    }),
+  },
+  deliveryPlanRecipients: {
+    collections: r.many.deliveryPlanRecipientCollections({
+      from: [
+        r.deliveryPlanRecipients.destinationId,
+        r.deliveryPlanRecipients.actorIri,
+      ],
+      to: [
+        r.deliveryPlanRecipientCollections.destinationId,
+        r.deliveryPlanRecipientCollections.actorIri,
+      ],
+    }),
+  },
+  activityDispatches: {
+    plan: r.one.deliveryPlans({
+      from: r.activityDispatches.planId,
+      to: r.deliveryPlans.id,
+      optional: false,
+    }),
+    activity: r.one.resources({
+      from: r.activityDispatches.activityId,
+      to: r.resources.id,
+      optional: false,
+    }),
+    account: r.one.accounts({
+      from: r.activityDispatches.accountId,
+      to: r.accounts.id,
+      optional: false,
+    }),
   },
   activityDeliveryAttempts: {
     delivery: r.one.activityDeliveries({
@@ -270,6 +367,14 @@ export const relations = defineRelations(schema, (r) => ({
     }),
   },
   resources: {
+    deliveryPlans: r.many.deliveryPlans({
+      from: r.resources.id,
+      to: r.deliveryPlans.activityId,
+    }),
+    dispatch: r.one.activityDispatches({
+      from: r.resources.id,
+      to: r.activityDispatches.activityId,
+    }),
     revisions: r.many.resourceRevisions({
       from: r.resources.id,
       to: r.resourceRevisions.resourceId,

@@ -37,7 +37,7 @@ it("reuses exact IRIs and promotes unknown resources atomically", async () => {
   const client = new PGlite();
   try {
     await migrate({ credentials: { driver: "pglite", client } });
-    const db = drizzle({ client, schema, relations });
+    const db = drizzle({ client, relations });
     const iri = "https://remote.example/collection";
     const resource = await ensureResource(db, iri);
     assert.equal(resource.kind, "unknown");
@@ -104,7 +104,7 @@ it("reuses existing addressing targets without updating or locking their resourc
   const client = new PGlite();
   try {
     await migrate({ credentials: { driver: "pglite", client } });
-    const db = drizzle({ client, schema, relations });
+    const db = drizzle({ client, relations });
     const source = await ensureResource(db, "https://example.com/source");
     await client.exec(`
       CREATE FUNCTION reject_resource_update() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -126,7 +126,7 @@ it("records idempotent collection membership only for declared roles", async () 
   const client = new PGlite();
   try {
     await migrate({ credentials: { driver: "pglite", client } });
-    const db = drizzle({ client, schema, relations });
+    const db = drizzle({ client, relations });
     const instanceId = "00000000-0000-4000-8000-000000000101";
     await db.insert(schema.instances).values({
       id: instanceId,
@@ -220,7 +220,7 @@ it("reuses an IRI already of the kind under the lock, and refuses another kind",
   const client = new PGlite();
   try {
     await migrate({ credentials: { driver: "pglite", client } });
-    const db = drizzle({ client, schema, relations });
+    const db = drizzle({ client, relations });
     const iri = "https://remote.example/collection";
     const insert = async (tx: Transaction, row: Resource) => {
       await tx
@@ -268,7 +268,7 @@ it("keeps local actors' usernames unique handles, and remote ones as received", 
   const client = new PGlite();
   try {
     await migrate({ credentials: { driver: "pglite", client } });
-    const db = drizzle({ client, schema, relations });
+    const db = drizzle({ client, relations });
     const local = uuidV7();
     const remote = uuidV7();
     await db.insert(schema.instances).values([

@@ -152,6 +152,7 @@ const fillOptions = (
   }
 
   return {
+    shutdownSignal: opt.shutdownSignal,
     trackOperation: opt.trackOperation,
     mailer: opt.mailer ?? mockTransport(),
     // Derived from the deployment's own domain rather than the project's, so

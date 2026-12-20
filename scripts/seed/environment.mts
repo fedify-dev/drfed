@@ -196,7 +196,7 @@ export async function openSeedEnvironment(
     await store.ready;
     const { client } = store;
     await migrate({ credentials: { driver: "pglite", client } });
-    const db: Database = drizzle({ client, relations, schema });
+    const db: Database = drizzle({ client, relations });
     const seeded = await db.$count(
       schema.localInstances,
       eq(schema.localInstances.slug, SLUG_A),

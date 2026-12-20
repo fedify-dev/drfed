@@ -20,7 +20,7 @@ import {
 } from "@drfed/federation/local-write";
 import { schema } from "@drfed/models";
 import { objectTypeEnum } from "@drfed/models/schema";
-import { validateUuid } from "@drfed/models/uuid";
+import type { Uuid } from "@drfed/models/uuid";
 import { drizzleConnectionHelpers } from "@pothos/plugin-drizzle";
 import { and, eq, isNull } from "drizzle-orm";
 
@@ -365,13 +365,14 @@ builder.mutationFields((t) => ({
       if (account == null) {
         throw new Error("You must be authenticated to create objects.");
       }
-      if (!validateUuid(actorId)) return actorNotFound;
       const result = await createLegacyObject(
         ctx,
         { accountId: account.id },
         {
           ...input,
-          actorId,
+          // Pothos refuses an ID that is not a UUID, as the actors' ID column
+          // is, before this resolver runs.
+          actorId: actorId as Uuid,
           name: normalizeOptionalText(input.name),
           summary: normalizeOptionalText(input.summary),
           language: canonicalLanguage,

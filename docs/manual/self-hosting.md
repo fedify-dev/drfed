@@ -7,6 +7,14 @@ infrastructure. See the [CLI reference] for backend configuration options.
 [CLI reference]: /reference/cli
 
 
+Run a single server
+-------------------
+
+Run one DrFed server per database.  DrFed is not yet designed to run as several
+servers sharing one database, which can cause problems such as sending the same
+activity twice, so such deployments are not recommended for now.
+
+
 Create an account
 -----------------
 

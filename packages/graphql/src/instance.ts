@@ -17,7 +17,7 @@
 import { instanceHost } from "@drfed/federation/origin";
 import { schema } from "@drfed/models";
 import { isValidSlug } from "@drfed/models/slug";
-import { uuidV7 as uuid, validateUuid } from "@drfed/models/uuid";
+import { type Uuid, uuidV7 as uuid } from "@drfed/models/uuid";
 import { DrizzleQueryError } from "drizzle-orm";
 import { eq } from "drizzle-orm/sql/expressions";
 import { GraphQLError } from "graphql";
@@ -186,10 +186,12 @@ const LocalInstanceRef = builder.drizzleNode("localInstances", {
       select: backingInstance,
       args: { id: t.arg.globalID({ for: ActivityDelivery, required: true }) },
       async resolve(local, { id }, ctx) {
-        if (local.instance == null || !validateUuid(id.id)) return null;
+        if (local.instance == null) return null;
         return (
           (await ctx.db.query.activityDeliveries.findFirst({
-            where: { id: id.id, instanceId: local.instance.id },
+            // Pothos refuses an ID that is not a UUID, as the deliveries' ID
+            // column is, before this resolver runs.
+            where: { id: id.id as Uuid, instanceId: local.instance.id },
             with: { instance: { columns: { localId: true } } },
           })) ?? null
         );

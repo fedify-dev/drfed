@@ -15,7 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import createFederation from "@drfed/federation";
-import { type Database, migrate, relations, schema } from "@drfed/models";
+import { type Database, migrate, relations } from "@drfed/models";
 import { PGlite } from "@electric-sql/pglite";
 import { type Federation, MemoryKvStore } from "@fedify/fedify";
 import { drizzle } from "drizzle-orm/pglite";
@@ -69,7 +69,7 @@ export async function withTemporaryDatabase<T>(
   const client = new PGlite({ loadDataDir: await getDatabaseSnapshot() });
   try {
     await client.waitReady;
-    const db: Database = drizzle({ client, relations, schema });
+    const db: Database = drizzle({ client, relations });
     // oxlint-disable-next-line promise/prefer-await-to-callbacks
     return await callback(db);
   } finally {

@@ -97,7 +97,7 @@ interface SourceCase {
 
 function connect(url: string): Connection {
   const client = postgres(url, { max: 1, onnotice: () => undefined });
-  return { db: drizzle({ client, schema, relations }), client };
+  return { db: drizzle({ client, relations }), client };
 }
 
 /**
