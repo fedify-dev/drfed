@@ -1,5 +1,6 @@
 ---
 added: 2026-12-17
+updated: 2026-12-20
 decision-makers:
   - name: ChanHaeng Lee
     email: 2chanhaeng@fedify.org
@@ -68,9 +69,11 @@ Decision
 ### Records
 
  -  A delivery is recorded as `queued` before its message is enqueued.  Under
-    a lock of the destination, `deliverToInbox()` reuses the latest delivery
-    when it is `queued` or `failed` and otherwise records a new one, then
-    enqueues the message under that delivery's ID.
+    a lock of the destination, `deliverToInbox()` records a delivery when the
+    destination has none and reuses the latest one when it is `queued` or
+    `failed`, then enqueues the message under that delivery's ID.  A
+    destination whose latest delivery has ended, as `sent`,
+    `permanently_failed`, or `abandoned`, is left as it is.
  -  The delivery references its destination through a nullable
     `activity_deliveries.plan_destination_id`, set to null when the
     destination is deleted and allowed only on outbound deliveries.  A

@@ -1,5 +1,6 @@
 ---
 added: 2026-12-17
+updated: 2026-12-20
 decision-makers:
   - name: ChanHaeng Lee
     email: 2chanhaeng@fedify.org
@@ -151,7 +152,9 @@ union CancelActivityDeliveryPlanResult = ActivityDeliveryPlan | ActivityDelivery
     lookup returns.
  -  Every failure is one `ActivityDeliveryFailure` type with a `code`, a
     `message`, and a nullable `dispatch`.  A missing resource and one the
-    viewer may not read fail with the same code.
+    viewer may not read fail with the same code, except that a plan's author
+    who may no longer send as its actor gets that failure, such as
+    `not_instance_member`, rather than `plan_not_found`.
  -  Plans, destinations, and dispatches hold recipients named by `bto` and
     `bcc`.  They are read by the rule for delivery contents, applied to the
     sending actor's instance: its local members and administrators, node

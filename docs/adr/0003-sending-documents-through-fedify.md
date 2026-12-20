@@ -1,5 +1,6 @@
 ---
 added: 2026-12-17
+updated: 2026-12-20
 decision-makers:
   - name: ChanHaeng Lee
     email: 2chanhaeng@fedify.org
@@ -63,7 +64,9 @@ Decision
     extension property is sent.  The last two are logged as warnings.
  -  A document Fedify cannot parse is refused when planning, as
     `unsendable_document`.
- -  `ActivityDelivery.payload` holds the document actually sent.  Comparing it
+ -  `ActivityDelivery.payload` holds the document as it was serialized before
+    it was handed to Fedify, so before signing, and it stays when the hand-over
+    fails.  Comparing it
     with the plan's revision shows what Fedify changed.
  -  DrFed depends on Fedify 2.5, which adds raw property readers
     ([fedify#1356]) and writers ([fedify#1420]).  Until Fedify 2.5.0 is

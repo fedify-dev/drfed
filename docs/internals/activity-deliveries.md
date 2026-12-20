@@ -192,7 +192,9 @@ their recipients, the collections traversed, and the unresolved targets, none
 of which changes afterwards.  Each named collection traversed keeps the
 recipients it reached, the distinct item IRIs it listed, and the `totalItems`
 its document declared, or none when the declared value is not an integer from 0
-to 2147483647, the largest a 32-bit column and a GraphQL `Int` hold; the two
+to 2147483647, the largest a 32-bit column and a GraphQL `Int` hold, for a
+local collection, whose declaration is not read, and for a collection page,
+whose `totalItems` counts the collection it is part of; the two
 counts may differ in either direction, so both are kept as evidence, and a
 difference does not stop the plan from being sent.  Collections reached through
 a named one have no entry of their own.  An activity has at most one `pending`
@@ -252,12 +254,16 @@ for, and decodes the ones it knows together with the unknown properties of the
 objects they embed, at any depth.  What a receiving inbox reads means what the
 saved document means, without `bto` and `bcc`, but it is not the saved text:
 unknown properties are spelled with full IRIs, the `@context` is Fedify's, and
-known values are written Fedify's way, such as a time in UTC.  Three things
+known values are written Fedify's way, such as a time in UTC.  Two things
 are not sent: a term no context defines, which expands to a blank node
-identifier Fedify refuses as a property; a type Fedify does not know beside one
-it knows; and a property Fedify refuses to decode, which is logged under
-`["drfed", "federation", "delivery-plan"]` and sent as it was parsed.  The
-`payload` of a delivery holds the document that was sent.
+identifier Fedify refuses as a property, and a type Fedify does not know beside
+one it knows.  A property Fedify refuses to decode is logged under
+`["drfed", "federation", "delivery-plan"]` and sent only as Fedify parsed it,
+so one Fedify does not know is left out.  When
+the document cannot be expanded offline, or does not expand to one root, no
+extension property is sent, which is logged there too.  The `payload` of a
+delivery holds the document as it was serialized before Fedify signed it, and
+stays when the hand-over fails.
 [ADR 0003](../adr/0003-sending-documents-through-fedify.md) records why.
 
 `deliverDispatch` records one delivery per destination, under a lock of the
@@ -291,8 +297,9 @@ delivery is recorded before the queue takes it and why recovery reads the
 queue table.
 
 The document is sent from the revision the plan kept, without `bto` and `bcc`.
-To see what was sent, read `ActivityDelivery.payload` of the destination, not
-the revision, since the two are spelled differently.
+To see what was to be sent, read `ActivityDelivery.payload` of the
+destination, which holds the document before signing, not the revision, since
+the two are spelled differently.
 
 The [inbox persistence path](inbox-persistence.md) stores accepted resources.
 A delivery link alone does not prove that its payload matches a retained
