@@ -14,12 +14,16 @@ to any inbox. The goal is to make it straightforward to answer the question
 “why doesn't my server federate with X?”—by showing you exactly which stage
 broke, whether that's DNS, TLS, HTTP, signatures, or JSON-LD processing.
 
+The [DrFed artwork] includes the logo, its history, and its CC BY-SA 4.0
+license.
+
 [GitHub Actions badge]: https://github.com/fedify-dev/drfed/actions/workflows/main.yaml/badge.svg
 [GitHub Actions]: https://github.com/fedify-dev/drfed/actions/workflows/main.yaml
 [AGPLv3 badge]: https://img.shields.io/github/license/fedify-dev/drfed
 [AGPLv3]: https://www.gnu.org/licenses/agpl-3.0.html
 [ActivityPub]: https://www.w3.org/TR/activitypub/
 [Fedify]: https://fedify.dev/
+[DrFed artwork]: ./artwork/README.md
 
 
 Installation and server usage
