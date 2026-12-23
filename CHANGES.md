@@ -18,6 +18,16 @@ To be released.
     Public activity that embeds content addressed to particular recipients,
     even inside an extension value, is not served. Existing IRIs do not change.
     [[#153], [#177] by ChanHaeng Lee\]
+ -  Added a raw JSON editor for building activities and objects, linked
+    from each instance page.  It highlights JSON syntax, shows a JSON
+    syntax error at its location, validates the document on the server for
+    the selected actor and kind without saving it, and lists the server's
+    diagnostics with their field paths.  Once a document is validated, Save
+    creates exactly what was validated and links to the saved resource.
+    Its Format button, also bound to Shift+Alt+F, reindents the text
+    without changing anything but whitespace, so duplicate keys and number
+    spellings stay as written.  A byte order mark at the start of pasted
+    text is removed.  [[#141]]
  -  Added a resource browser to local instance pages. Browse activities,
     objects, and collections without opening an actor first. An activity's
     page links to the deliveries the instance sent it in, and a collection
@@ -60,6 +70,7 @@ To be released.
 [#135]: https://github.com/fedify-dev/drfed/issues/135
 [#137]: https://github.com/fedify-dev/drfed/pull/137
 [#139]: https://github.com/fedify-dev/drfed/issues/139
+[#141]: https://github.com/fedify-dev/drfed/issues/141
 [#150]: https://github.com/fedify-dev/drfed/issues/150
 [#153]: https://github.com/fedify-dev/drfed/issues/153
 [#155]: https://github.com/fedify-dev/drfed/issues/155
@@ -160,6 +171,15 @@ To be released.
  -  Fixed `Resource.detail` to return `null` without a field error when the
     resource has no corresponding detail record.
     [[#150], [#164] by Hong Minhee\]
+ -  `previewLocalCreate`, `commitLocalCreate`, and local edits now refuse a
+    document that speaks for an identity on another server.  An `actor` or
+    `attributedTo` value off DrFed instance hosts is allowed only in an
+    embedded document whose `id` names a resource DrFed has received, and
+    an embedded copy of a remote document must have such an `id`; a node
+    object with only an `id` and a type, or a `Link`, is not a copy.  The
+    refusals are an `invalid_document` failure with the new
+    `unauthorized_remote_identity` and `unknown_remote_resource` diagnostic
+    reasons in the `authority` category.  [[#141]]
 
 [#154]: https://github.com/fedify-dev/drfed/issues/154
 [#182]: https://github.com/fedify-dev/drfed/pull/182

@@ -4213,6 +4213,45 @@ describe("prepareDocument() trusted creation inputs", () => {
     );
   });
 
+  it("reports each denied path with the reason server code gives", () => {
+    const options: DocumentPreparationOptions = {
+      authority: [
+        { allowed: true, path: [] },
+        {
+          allowed: false,
+          path: ["actor"],
+          reason: "unauthorized_remote_identity",
+        },
+        { allowed: false, path: ["object"], reason: "unknown_remote_resource" },
+        { allowed: false, path: ["id"] },
+      ],
+      serverOwnedFields: [],
+    };
+    const result = prepareDocument(LIKE, options);
+    assert.deepEqual(
+      result.diagnostics.map(({ reason, category, severity, path }) => [
+        reason,
+        category,
+        severity,
+        path,
+      ]),
+      [
+        ["unauthorized_remote_identity", "authority", "error", ["actor"]],
+        ["unknown_remote_resource", "authority", "error", ["object"]],
+        ["unauthorized_local_identity", "authority", "error", ["id"]],
+      ],
+    );
+    assert.equal(result.normalizedDocument, undefined);
+    assert.throws(
+      () =>
+        prepareDocument(LIKE, {
+          authority: [{ allowed: false, path: [], reason: "made_up" }],
+          serverOwnedFields: [],
+        } as unknown as DocumentPreparationOptions),
+      TypeError,
+    );
+  });
+
   it("uses original nested aliases for conflicts and generated previews", () => {
     const input = {
       "@context": [

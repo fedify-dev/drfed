@@ -149,6 +149,33 @@ async function save(
   return { preview: preview.preview, result: outcome.result };
 }
 
+type WriteOutcome = Awaited<ReturnType<typeof previewLocalWrite>>;
+
+/**
+ * Reads the authority findings of a refused write.
+ * @returns Reason and path pairs, or how else the write ended.
+ */
+function authorityFindings(outcome: WriteOutcome) {
+  if (outcome.ok) return "ok";
+  if (outcome.error.type !== "invalid_document") return outcome.error.type;
+  return outcome.error.diagnostics
+    .filter(({ category }) => category === "authority")
+    .map(({ reason, path }) => [reason, path]);
+}
+
+/** Registers a remote resource as one DrFed has received. */
+async function registerRemote(
+  db: Database,
+  iri: string,
+  kind: "actor" | "object" | "activity",
+) {
+  const resource = await ensureResource(db, iri);
+  await db
+    .update(schema.resources)
+    .set({ kind })
+    .where(eq(schema.resources.id, resource.id));
+}
+
 describe("previewLocalWrite() and commitLocalWrite()", () => {
   for (const document of [
     NOTE,
@@ -729,20 +756,29 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
           [["unauthorized_local_identity", path]],
         );
       }
-      // A claim of the acting actor itself, or a remote actor, is allowed.
-      for (const actor of [ACTOR_IRI, "https://remote.example/users/bob"]) {
-        await save(
-          env,
-          create(
-            {
-              "@context": AS,
-              type: "Undo",
-              object: { type: "Like", actor, object: "https://x.example/" },
-            },
-            [{ path: [], kind: "activity" }],
-          ),
+      const undoLike = (actor: string) =>
+        create(
+          {
+            "@context": AS,
+            type: "Undo",
+            object: { type: "Like", actor, object: "https://x.example/" },
+          },
+          [{ path: [], kind: "activity" }],
         );
-      }
+      // A claim of the acting actor itself is allowed.
+      await save(env, undoLike(ACTOR_IRI));
+      // A remote actor is a claim too, since the Like is not a resource DrFed
+      // knows (ADR 0006).
+      assert.deepEqual(
+        authorityFindings(
+          await previewLocalWrite(
+            env,
+            PRINCIPAL,
+            undoLike("https://remote.example/users/bob"),
+          ),
+        ),
+        [["unauthorized_remote_identity", ["object", "actor"]]],
+      );
       // A new resource's own server-owned fields must match the server.
       const conflict = await previewLocalWrite(
         env,
@@ -819,7 +855,8 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
         );
       }
       // A reference names what a Link embedded elsewhere with its id does.
-      for (const [request, path] of [
+      // A remote Link id is an identity on another host too (ADR 0006).
+      for (const [request, path, ...remote] of [
         [
           create(
             {
@@ -831,6 +868,7 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
             [{ path: [], kind: "activity" }],
           ),
           ["target", "href"],
+          ["unauthorized_remote_identity", ["object", "attributedTo"]],
         ],
         [
           create(
@@ -846,6 +884,7 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
             [{ path: [], kind: "activity" }],
           ),
           ["ex:quoted", 1, "href"],
+          ["unauthorized_remote_identity", ["ex:quoted", 0, "attributedTo"]],
         ],
         ...[{ id: "_:author" }, "_:author"].map(
           (author) =>
@@ -874,7 +913,7 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
                 .filter(({ category }) => category === "authority")
                 .map(({ reason, path: found }) => [reason, found])
             : outcome.error.type,
-          [["unauthorized_local_identity", path]],
+          [["unauthorized_local_identity", path], ...remote],
         );
       }
       // A Link whose href is its own id claims it through both; each path
@@ -902,15 +941,24 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
           ["unauthorized_local_identity", ["ex:quoted", "attributedTo", "id"]],
         ],
       );
-      // A remote identity is not checked, as in any embedded document.
-      await save(
-        env,
-        quoting({
-          type: "Note",
-          id: "https://remote.example/notes/1",
-          attributedTo: "https://remote.example/users/bob",
-        }),
+      // A remote identity is a claim too: the quoted document must be one
+      // DrFed knows (ADR 0006).
+      const remoteNote = {
+        type: "Note",
+        id: "https://remote.example/notes/1",
+        attributedTo: "https://remote.example/users/bob",
+      };
+      assert.deepEqual(
+        authorityFindings(
+          await previewLocalWrite(env, PRINCIPAL, quoting(remoteNote)),
+        ),
+        [
+          ["unauthorized_remote_identity", ["ex:quoted", "attributedTo"]],
+          ["unknown_remote_resource", ["ex:quoted", "id"]],
+        ],
       );
+      await registerRemote(harness.db, remoteNote.id, "object");
+      await save(env, quoting(remoteNote));
     });
   });
 
@@ -947,6 +995,125 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
       });
       assert.equal(registered?.kind, "unknown");
       await refused();
+    });
+  });
+
+  it("refuses remote identity claims unless the claiming document is a known resource", async () => {
+    await withFederation(async (harness) => {
+      const BOB = "https://remote.example/users/bob";
+      const KNOWN = "https://remote.example/notes/known";
+      await seedMember(harness.db);
+      const env = await environment(harness);
+      const asActivity = (document: Record<string, unknown>) =>
+        create(document as never, [{ path: [], kind: "activity" }]);
+      const announce = {
+        "@context": AS,
+        type: "Announce",
+        to: [PUBLIC_IRI],
+        object: { id: KNOWN, type: "Note", attributedTo: BOB, content: "x" },
+      };
+      const unknownNote = [
+        ["unauthorized_remote_identity", ["object", "attributedTo"]],
+        ["unknown_remote_resource", ["object", "id"]],
+      ];
+      for (const [document, findings] of [
+        [
+          {
+            "@context": AS,
+            type: "Create",
+            object: { type: "Note", attributedTo: BOB, content: "forged" },
+          },
+          [["unauthorized_remote_identity", ["object", "attributedTo"]]],
+        ],
+        [
+          {
+            "@context": [
+              AS,
+              {
+                by: { "@id": "as:attributedTo", "@type": "@id" },
+                remote: {
+                  "@id": "https://remote.example/users/",
+                  "@prefix": true,
+                },
+              },
+            ],
+            type: "Create",
+            object: { type: "Note", by: "remote:bob", content: "forged" },
+          },
+          [["unauthorized_remote_identity", ["object", "by"]]],
+        ],
+        [
+          {
+            "@context": AS,
+            type: "Create",
+            object: {
+              type: "Note",
+              attributedTo: { type: "Person", id: BOB },
+              content: "forged",
+            },
+          },
+          [["unauthorized_remote_identity", ["object", "attributedTo", "id"]]],
+        ],
+        // A new resource's attribution property that the server does not own.
+        [
+          {
+            "@context": AS,
+            type: "Like",
+            attributedTo: BOB,
+            object: "https://x.example/",
+          },
+          [["unauthorized_remote_identity", ["attributedTo"]]],
+        ],
+        // A made-up remote id does not make the Note known.
+        [announce, unknownNote],
+      ] as const) {
+        const before = await counts(harness.db);
+        assert.deepEqual(
+          authorityFindings(
+            await previewLocalWrite(env, PRINCIPAL, asActivity(document)),
+          ),
+          findings,
+        );
+        assert.deepEqual(await counts(harness.db), before);
+      }
+      // An IRI registered only because a document referred to it proves
+      // nothing.
+      await ensureResource(harness.db, KNOWN);
+      assert.deepEqual(
+        authorityFindings(
+          await previewLocalWrite(env, PRINCIPAL, asActivity(announce)),
+        ),
+        unknownNote,
+      );
+      // Once DrFed has received the Note, embedding it is a copy.
+      await registerRemote(harness.db, KNOWN, "object");
+      await save(env, asActivity(announce));
+      // Plain references are not claims.
+      await save(
+        env,
+        asActivity({
+          "@context": AS,
+          type: "Announce",
+          to: [PUBLIC_IRI],
+          object: "https://remote.example/notes/unknown",
+        }),
+      );
+      await save(
+        env,
+        asActivity({
+          "@context": AS,
+          type: "Like",
+          object: "https://remote.example/notes/unknown",
+        }),
+      );
+      // A node object with nothing but an id and a type is a reference too.
+      await save(
+        env,
+        create({
+          ...NOTE,
+          to: [{ id: "https://remote.example/users/carol", type: "Person" }],
+        }),
+      );
     });
   });
 
@@ -1602,6 +1769,35 @@ describe("edits and deletions of current objects", () => {
         outbox.map(({ itemId }) => itemId).toSorted(),
         reserved.map(({ id }) => id).toSorted(),
       );
+    });
+  });
+
+  it("refuses remote identity claims in an edited version", async () => {
+    await withFederation(async (harness) => {
+      await seedMember(harness.db);
+      const env = await environment(harness);
+      const { result } = await save(env, create(NOTE));
+      const [note] = result.resources;
+      assert.ok(note != null);
+      const head = await current(harness.db, note.id);
+      const before = await counts(harness.db);
+      const outcome = await previewLocalWrite(
+        env,
+        PRINCIPAL,
+        edit(note.id, head.id, {
+          ...(head.document as JsonObject),
+          "@context": [AS, { ex: "https://ext.example/ns#" }],
+          "ex:quoted": {
+            type: "Note",
+            attributedTo: "https://remote.example/users/bob",
+            content: "forged",
+          },
+        }),
+      );
+      assert.deepEqual(authorityFindings(outcome), [
+        ["unauthorized_remote_identity", ["ex:quoted", "attributedTo"]],
+      ]);
+      assert.deepEqual(await counts(harness.db), before);
     });
   });
 
