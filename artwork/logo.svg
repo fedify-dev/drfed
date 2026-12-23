@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"
+  viewBox="0 0 112 112" role="img" aria-labelledby="logo-title">
+  <title id="logo-title">DrFed</title>
+  <metadata>
+    <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+      xmlns:dc="http://purl.org/dc/elements/1.1/"
+      xmlns:cc="http://creativecommons.org/ns#">
+      <cc:Work rdf:about="">
+        <dc:title>DrFed logo</dc:title>
+        <dc:date>2026-06-17</dc:date>
+        <dc:creator>
+          <cc:Agent>
+            <dc:title>Hong Minhee (洪 民憙)</dc:title>
+          </cc:Agent>
+        </dc:creator>
+        <dc:rights>© Hong Minhee (洪 民憙)</dc:rights>
+        <cc:attributionName>Hong Minhee (洪 民憙)</cc:attributionName>
+        <cc:attributionURL rdf:resource="https://hongminhee.org/" />
+        <cc:license rdf:resource="https://creativecommons.org/licenses/by-sa/4.0/" />
+      </cc:Work>
+    </rdf:RDF>
+  </metadata>
+
+  <defs>
+    <clipPath id="badge-clip">
+      <ellipse cx="55.92646" cy="56.073448" rx="54.486828" ry="54.486824"
+        transform="rotate(-0.07519647)" />
+    </clipPath>
+  </defs>
+
+  <ellipse cx="55.926456" cy="56.073448" rx="54.486828" ry="54.486824"
+    transform="rotate(-0.07519647)" fill="#ffffff" />
+
+  <g clip-path="url(#badge-clip)">
+    <g id="dinosaur" stroke-width="3" stroke-linecap="round">
+      <path fill="#fedbe0" stroke="#e45b7d"
+        d="M 7.06239 52.159
+           C -5.55748 54.1782 -12.682 66.0659 -17.661 73.2769
+           c -0.8584 13.3918 -0.6181 41.1021 7.211 44.8111
+             7.82906 3.709 26.9553 1.545 35.5398 0
+           v 4.121
+           c 1.3736 0.515 5.0477 1.648 8.7562 2.06
+             3.7085 0.412 6.696 -1.202 7.7261 -2.06
+           v -9.787
+           c 0.5151 -0.343 2.9874 -1.957 8.7562 -5.666
+             7.211 -4.635 11.3315 -16.482 9.7863 -24.7229
+             -1.1589 -6.181 3.6055 -18.5427 6.1809 -26.7838
+             9.7863 2.0601 22.148 -1.0301 23.1781 -14.9369
+           C 90.1205 31.5801 80.098615 16.815529 62.586315 22.203929
+             45.073915 27.592329 48.268 52.159 41.5721 59.37
+             35.3913 53.1891 23.5446 49.5219 7.06239 52.159
+           Z" />
+      <g fill="none" stroke="#fb3c3b" stroke-opacity="0.1363921602">
+        <path d="M 66.2955 55.2493 C 64.5786 54.7342 60.9387 53.6011 60.1146 53.189" />
+        <path d="M 41.5721 59.3698 c -0.6868 0.8585 -2.6784 2.7814 -5.1507 3.6055" />
+      </g>
+      <circle cx="68.870796" cy="42.8876" r="2.0602801" fill="#000000" />
+    </g>
+
+    <g id="stethoscope">
+      <g fill="none" stroke="#e45b7d" stroke-width="2.33333" stroke-linecap="round">
+        <path d="M 70.455946 71.107122 C 69.26614 66.99021 68.261713 64.80292 65.241385 61.755347" />
+        <path d="M 39.76925 76.406795 C 36.874072 71.147845 33.617818 51.742132 44.720263 54.053354" />
+        <path d="M 78.039696 87.085794
+                 c 3.565385 0.944916 -0.206337 -17.537305 -7.319084 -15.931175
+                   -9.219261 2.081803 -5.161634 18.94451 -0.882347 17.911933" />
+      </g>
+      <g id="stethoscope-ear-tips" fill="#fedbe0">
+        <path d="M 69.742262 87.673391
+                 h 1.630807
+                 c 0.41607 0 0.751029 0.68566 0.751029 1.537354
+                   0 0.851694 -0.334959 1.537354 -0.751029 1.537354
+                 h -1.630807
+                 c -0.317768 0 -0.296311 -3.074708 0 -3.074708
+                 Z" />
+        <path d="M 77.605989 85.630944
+                 l -1.600845 0.311171
+                 c -0.40842 0.07943 -0.606401 0.816366 -0.44389 1.652411
+                   0.162505 0.836047 0.622145 1.445195 1.030571 1.365806
+                 l 1.600846 -0.311172
+                 c 0.311937 -0.06059 -0.295819 -3.074755 -0.586682 -3.018216
+                 Z" />
+      </g>
+      <g id="stethoscope-chest-piece">
+        <circle cx="41.322887" cy="82.231102" r="5.7620564"
+          fill="#ffffff" stroke="#e45b7d" stroke-width="1.86667" />
+        <circle cx="41.322887" cy="82.231102" r="1.7589011"
+          fill="#e45b7d" stroke="#fedbe0" stroke-width="2.10324" />
+      </g>
+    </g>
+
+    <g id="head-mirror">
+      <circle cx="75.831711" cy="25.637049" r="8.9327145" fill="#ffffff" />
+      <path fill="#fedbe0"
+        d="M 75.579682 16.707891
+           a 8.9327145 8.9327145 0 0 1 8.339986 5.137263
+             8.9327145 8.9327145 0 0 1 -1.385296 9.696793
+             8.9327145 8.9327145 0 0 1 -9.44484 2.596502
+           l 2.742186 -8.5014
+           Z" />
+      <circle cx="75.831398" cy="25.638052" r="8.9327145"
+        fill="none" stroke="#e45b7d" stroke-width="1.86667" />
+      <path id="headband" fill="#fb3c3b" fill-opacity="0.135886" stroke="#e45b7d" stroke-width="1.4"
+        d="M 66.748867 27.816052
+           c -5.13486 1.115346 -9.949752 3.279576 -15.239524 5.72067
+           l -2.505595 5.619036
+           c 6.619751 -3.397333 12.200619 -6.129897 19.408313 -7.750657
+           Z" />
+      <circle cx="75.831398" cy="25.638052" r="2.0494974" fill="#e45b7d" />
+    </g>
+  </g>
+
+  <circle cx="55.926456" cy="56.073448" r="53.543289" transform="rotate(-0.07519625)"
+    fill="none" stroke="#fdafbd" stroke-width="4.91342" />
+</svg>
