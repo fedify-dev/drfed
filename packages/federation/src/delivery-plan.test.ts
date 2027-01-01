@@ -3318,6 +3318,11 @@ describe("deliverDispatch()", () => {
   it("sends the extension properties of an activity by meaning", async () => {
     await withRemote(DOCUMENTS, async ({ base, received }) => {
       await withEnvironment(async (env) => {
+        await env.db.insert(schema.resources).values({
+          id: uuidV7(),
+          iri: "https://example.com/node",
+          kind: "object",
+        });
         const activityId = await saveActivity(
           env,
           [`${base}/bob`],
