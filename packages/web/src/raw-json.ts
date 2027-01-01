@@ -69,23 +69,37 @@ const rootDescriptions: Readonly<Record<string, string>> = {
  */
 export function parseRawJson(text: string): RawParseResult {
   let document: ReturnType<typeof parse>;
+  let value: ReturnType<typeof evaluate>;
   try {
     document = parse(text, { mode: "json", ranges: true });
+    value = evaluate(document.body);
   } catch (error) {
-    if (!isLocatedError(error)) throw error;
-    const start = Math.min(error.offset, text.length);
-    return {
-      ok: false,
-      diagnostic: {
-        source: "syntax",
-        severity: "error",
-        range: [start, Math.min(start + 1, text.length)],
-        message: error.message,
-      },
-    };
+    if (isLocatedError(error)) {
+      const start = Math.min(error.offset, text.length);
+      return {
+        ok: false,
+        diagnostic: {
+          source: "syntax",
+          severity: "error",
+          range: [start, Math.min(start + 1, text.length)],
+          message: error.message,
+        },
+      };
+    }
+    if (error instanceof RangeError) {
+      return {
+        ok: false,
+        diagnostic: {
+          source: "syntax",
+          severity: "error",
+          range: [0, Math.min(1, text.length)],
+          message: "The JSON document is nested too deeply to parse.",
+        },
+      };
+    }
+    throw error;
   }
   const root = document.body;
-  const value = evaluate(root);
   if (typeof value === "object" && value !== null && !Array.isArray(value)) {
     return { ok: true, value };
   }

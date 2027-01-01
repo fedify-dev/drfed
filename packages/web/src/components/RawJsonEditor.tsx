@@ -14,7 +14,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  isolateHistory,
+} from "@codemirror/commands";
 import { json } from "@codemirror/lang-json";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import {
@@ -78,6 +83,7 @@ const formatDocument = (view: EditorView): boolean => {
   if (formatted !== text) {
     view.dispatch({
       changes: { from: 0, to: text.length, insert: formatted },
+      annotations: isolateHistory.of("full"),
       userEvent: "input.format",
       scrollIntoView: true,
     });
@@ -126,7 +132,7 @@ const removePastedByteOrderMark: Extension = EditorState.transactionFilter.of(
     if (!transaction.isUserEvent("input.paste")) return transaction;
     const removals: { from: number; to: number }[] = [];
     transaction.changes.iterChanges((_fromA, _toA, fromB, _toB, inserted) => {
-      if (inserted.sliceString(0, 1) === "\uFEFF") {
+      if (fromB === 0 && inserted.sliceString(0, 1) === "\uFEFF") {
         removals.push({ from: fromB, to: fromB + 1 });
       }
     });
@@ -136,7 +142,7 @@ const removePastedByteOrderMark: Extension = EditorState.transactionFilter.of(
       {
         changes: removals,
         sequential: true,
-        annotations: byteOrderMarkRemoved.of(true),
+        annotations: [byteOrderMarkRemoved.of(true), isolateHistory.of("full")],
       },
     ];
   },
