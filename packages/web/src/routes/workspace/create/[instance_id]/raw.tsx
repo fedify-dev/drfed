@@ -58,6 +58,7 @@ import rawStyles from "~/styles/raw.module.css";
 // browser.
 const RawJsonEditor = clientOnly(
   async () => import("~/components/RawJsonEditor.tsx"),
+  { lazy: true },
 );
 
 const rawActorListQuery = graphql`
@@ -184,13 +185,6 @@ type ServerDiagnostic = Extract<
   { readonly resultType: "LocalCreatePreview" }
 >["diagnostics"][number];
 
-/** The input a preview read; its result holds only for this exact input. */
-interface PreviewInput {
-  readonly text: string;
-  readonly actorId: string;
-  readonly kind: Kind;
-}
-
 type PreviewOutcome =
   | {
       readonly type: "accepted";
@@ -208,14 +202,9 @@ type PreviewOutcome =
   | { readonly type: "failed"; readonly message: string };
 
 interface Preview {
-  readonly input: PreviewInput;
+  readonly revision: number;
   readonly outcome: PreviewOutcome;
 }
-
-const sameInput = (left: PreviewInput, right: PreviewInput): boolean =>
-  left.text === right.text &&
-  left.actorId === right.actorId &&
-  left.kind === right.kind;
 
 const toOutcome = (
   result: PreviewResult,
@@ -252,7 +241,7 @@ type SaveOutcome =
   | { readonly type: "unknown"; readonly message: string };
 
 interface Save {
-  readonly input: PreviewInput;
+  readonly revision: number;
   readonly outcome: SaveOutcome;
 }
 
@@ -344,19 +333,24 @@ export default function CreateRawPage(props: RouteSectionProps) {
     return result.ok ? [] : [result.diagnostic];
   };
 
-  const currentInput = (): PreviewInput | null => {
-    const actor = selectedActor();
-    return actor === null
-      ? null
-      : { text: text(), actorId: actor.id, kind: kind() };
-  };
+  // Every change to text, actor, or kind advances the revision so a
+  // discarded preview or save never reappears if the earlier input is
+  // later restored.
+  let nextRevision = 0;
+  const inputRevision = createMemo((previous: number | undefined) => {
+    void text();
+    void selectedActor()?.id;
+    void kind();
+    if (previous === undefined) return 0;
+    nextRevision += 1;
+    return nextRevision;
+  });
   const [preview, setPreview] = createSignal<Preview | null>(null);
   const [save, setSave] = createSignal<Save | null>(null);
   // A save result, like a preview, describes only the input it was for.
   const currentSave = (): SaveOutcome | null => {
     const last = save();
-    const input = currentInput();
-    return last !== null && input !== null && sameInput(last.input, input)
+    return last !== null && last.revision === inputRevision()
       ? last.outcome
       : null;
   };
@@ -364,8 +358,7 @@ export default function CreateRawPage(props: RouteSectionProps) {
   // preview, since the server did not read the new input.
   const currentOutcome = (): PreviewOutcome | null => {
     const last = preview();
-    const input = currentInput();
-    return last !== null && input !== null && sameInput(last.input, input)
+    return last !== null && last.revision === inputRevision()
       ? last.outcome
       : null;
   };
@@ -403,19 +396,30 @@ export default function CreateRawPage(props: RouteSectionProps) {
 
   const validate = () => {
     const result = parsed();
-    const input = currentInput();
-    if (!result.ok || input === null || isValidating() || isSaving()) return;
+    const actor = selectedActor();
+    if (
+      !result.ok ||
+      actor === null ||
+      isValidating() ||
+      isSaving() ||
+      currentSave()?.type === "unknown"
+    ) {
+      return;
+    }
     // A new preview replaces whatever the last save of this input said.
     setSave(null);
+    const revision = inputRevision();
     latestRequest += 1;
     const request = latestRequest;
     const settle = (outcome: PreviewOutcome) => {
-      if (active && request === latestRequest) setPreview({ input, outcome });
+      if (active && request === latestRequest && revision === inputRevision()) {
+        setPreview({ revision, outcome });
+      }
     };
     const variables: LocalCreateInput = {
-      actorId: input.actorId,
+      actorId: actor.id,
       document: result.value,
-      resources: [{ path: [], kind: input.kind }],
+      resources: [{ path: [], kind: kind() }],
     };
     commitPreview({
       variables: { input: variables },
@@ -448,7 +452,7 @@ export default function CreateRawPage(props: RouteSectionProps) {
     const last = preview();
     const outcome = currentOutcome();
     if (last === null || outcome?.type !== "accepted" || !canSave()) return;
-    const { input } = last;
+    const { revision } = last;
     const host = data()?.instance?.host;
     // A save is a write, so its result is always told, even after the page
     // has been left or the text has changed.
@@ -461,7 +465,7 @@ export default function CreateRawPage(props: RouteSectionProps) {
         showToast(`The save on ${host} may not have completed.`, "fail");
       }
       if (!active) return;
-      setSave({ input, outcome: result });
+      setSave({ revision, outcome: result });
       // A rejected commit consumed or outdated the preview, except a
       // deadlock, which the server says the same preview may retry.
       if (result.type === "rejected" && result.code !== "concurrent_write") {
@@ -575,7 +579,7 @@ export default function CreateRawPage(props: RouteSectionProps) {
               </div>
 
               <RawJsonEditor
-                initialText=""
+                initialText={text()}
                 label="JSON-LD document"
                 diagnostics={localDiagnostics()}
                 onChange={setText}
@@ -636,7 +640,8 @@ export default function CreateRawPage(props: RouteSectionProps) {
                       selectedActor() === null ||
                       isValidating() ||
                       isSaving() ||
-                      currentSave()?.type === "saved"
+                      currentSave()?.type === "saved" ||
+                      currentSave()?.type === "unknown"
                     }
                   >
                     {isValidating() ? "Validating…" : "Validate"}
@@ -689,9 +694,22 @@ export default function CreateRawPage(props: RouteSectionProps) {
                 })()}
               >
                 {(saved) => (
-                  <p class={`${styles.notice} ${styles.error}`} role="alert">
-                    {describeSaveFailure(saved())}
-                  </p>
+                  <div class={`${styles.notice} ${styles.error}`} role="alert">
+                    <p>{describeSaveFailure(saved())}</p>
+                    <Show when={saved().type === "unknown"}>
+                      <button
+                        class={objectStyles.reset}
+                        type="button"
+                        disabled={isValidating() || isSaving()}
+                        onClick={() => {
+                          setSave(null);
+                          setPreview(null);
+                        }}
+                      >
+                        Start a new validation
+                      </button>
+                    </Show>
+                  </div>
                 )}
               </Show>
 
