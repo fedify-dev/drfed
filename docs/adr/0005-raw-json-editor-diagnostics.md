@@ -242,8 +242,9 @@ resource declaration besides the text, so calling it while the user types would
 cost requests without a matching benefit.
 
 Removing a leading byte order mark on paste fixes a common artifact of copying
-from files without changing content.  Undo restores it in one step, so the
-removal is never silent or permanent.
+from files without changing content.  Undo returns to the text from before the
+paste in one step, rather than restoring the pasted byte order mark, so the
+change is never silent or permanent.
 
 Printing the parsed value, with `JSON.stringify()` or Momoa's `print()`, would
 drop duplicate keys and rewrite numbers such as `12345678901234567890` and
@@ -257,7 +258,10 @@ Committing the input the last preview read, rather than the current text,
 makes what is saved exactly what was validated.  The preview allocated the
 resources' IRIs, and its token ties the commit to them, so committing the same
 preview again after a lost answer reports `resource_conflict` instead of
-saving a second resource.
+saving a second resource.  A preview token expires after one hour or when the
+server restarts, however, and a retry after that receives `stale_preview`
+before `resource_conflict` is checked, so retrying does not always establish
+whether the first save succeeded.
 
 CodeMirror's default highlight style and theme have fixed colors for a light
 page, which left a black caret and a light gutter in the page's dark scheme.
