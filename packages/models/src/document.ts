@@ -2892,6 +2892,11 @@ export interface ExtensionNode {
    */
   readonly properties: ReadonlyMap<string, readonly string[]>;
   /**
+   * Source keys of the node object that are neither standard properties nor
+   * JSON-LD keywords.
+   */
+  readonly extensionProperties: readonly string[];
+  /**
    * String IRI references held by the node object's own standard
    * properties, through arrays and `@set` or `@list` objects, with compact
    * IRIs expanded through the context's prefixes.
@@ -3109,6 +3114,7 @@ function describeExtensionNode(
         path,
         uninterpreted: true,
         properties: new Map(),
+        extensionProperties: [],
         identifiers: [],
         types: [],
       },
@@ -3116,6 +3122,7 @@ function describeExtensionNode(
     };
   }
   const properties = new Map<string, string[]>();
+  const extensionProperties: string[] = [];
   const reading: ExtensionReading = {
     identifiers: [],
     types: [],
@@ -3128,7 +3135,10 @@ function describeExtensionNode(
     const keyword = keywordOf(source, context);
     if (keyword === "@nest" || keyword === "@reverse") readable = false;
     const property = extensionProperty(source, context);
-    if (property == null) continue;
+    if (property == null) {
+      if (keyword == null) extensionProperties.push(source);
+      continue;
+    }
     const { name } = property;
     properties.set(name, [...(properties.get(name) ?? []), source]);
     // A language map holds strings in languages, not references.
@@ -3159,6 +3169,7 @@ function describeExtensionNode(
       path,
       uninterpreted: !readable || hasAmbiguousReference(reading),
       properties,
+      extensionProperties,
       identifiers,
       types,
       ...(kind == null ? {} : { kind }),

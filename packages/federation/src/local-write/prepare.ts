@@ -319,6 +319,12 @@ function containerPath(path: FieldPath): FieldPath {
   return path.slice(0, Math.max(0, end - 1));
 }
 
+function parentPathOf(node: DocumentNode | ExtensionNode): FieldPath {
+  return "parent" in node && node.parent != null
+    ? node.parent
+    : containerPath(node.path);
+}
+
 /**
  * Whether a remote `id` names a document that states something about it.  A
  * node object with nothing but an `id` and types is a reference, like an IRI,
@@ -328,11 +334,20 @@ function containerPath(path: FieldPath): FieldPath {
  */
 function copiesResource(node: DocumentNode | ExtensionNode): boolean {
   if (node.kind === "link") return false;
-  if ("extensionProperties" in node && node.extensionProperties.length > 0) {
-    return true;
-  }
+  if (node.extensionProperties.length > 0) return true;
   return [...node.properties.keys()].some(
     (property) => property !== "id" && property !== "type",
+  );
+}
+
+function isCopiedRemoteId(
+  node: DocumentNode | ExtensionNode,
+  property: string,
+  iri: string,
+  rootOrigin: URL,
+): boolean {
+  return (
+    property === "id" && copiesResource(node) && isRemoteIri(iri, rootOrigin)
   );
 }
 
@@ -384,7 +399,7 @@ export async function deniedClaims(
     standingId(
       property === "actor" || property === "attributedTo"
         ? node
-        : byPath.get(pathKey(containerPath(node.path))),
+        : byPath.get(pathKey(parentPathOf(node))),
     );
   // A reference names what a Link the document embeds with its id does.
   const linked = Map.groupBy(
@@ -425,10 +440,10 @@ export async function deniedClaims(
       const remote = claims.filter((claim) =>
         isRemoteIri(claim.iri, rootOrigin),
       );
-      if (!isActor) {
-        if (copiesResource(node)) remoteIds.push(...remote);
-        continue;
+      if (isCopiedRemoteId(node, property, iri, rootOrigin)) {
+        remoteIds.push({ iri, path });
       }
+      if (!isActor) continue;
       const claimant = claimantOf(node, property);
       remoteActors.push(...remote.map((claim) => ({ ...claim, claimant })));
     }

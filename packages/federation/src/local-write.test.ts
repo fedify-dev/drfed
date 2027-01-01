@@ -1114,6 +1114,80 @@ describe("previewLocalWrite() and commitLocalWrite()", () => {
           to: [{ id: "https://remote.example/users/carol", type: "Person" }],
         }),
       );
+      // An extension node with custom properties copies a resource even when
+      // it states no standard properties beyond id and type.
+      assert.deepEqual(
+        authorityFindings(
+          await previewLocalWrite(
+            env,
+            PRINCIPAL,
+            asActivity({
+              "@context": [AS, { ex: "https://ext.example/ns#" }],
+              type: "Like",
+              object: "https://remote.example/notes/unknown",
+              "ex:quoted": {
+                id: "https://remote.example/notes/unregistered",
+                type: "Note",
+                "ex:text": "forged",
+              },
+            }),
+          ),
+        ),
+        [["unknown_remote_resource", ["ex:quoted", "id"]]],
+      );
+      // An embedded actor with descriptive fields copies that actor, so its
+      // own id must be registered even when the claiming document is known.
+      assert.deepEqual(
+        authorityFindings(
+          await previewLocalWrite(
+            env,
+            PRINCIPAL,
+            asActivity({
+              "@context": AS,
+              type: "Announce",
+              to: [PUBLIC_IRI],
+              object: {
+                id: KNOWN,
+                type: "Note",
+                attributedTo: { id: BOB, type: "Person", name: "Bob" },
+                content: "x",
+              },
+            }),
+          ),
+        ),
+        [["unknown_remote_resource", ["object", "attributedTo", "id"]]],
+      );
+      // A reference-only embedded actor under a known claimant stays allowed.
+      await save(
+        env,
+        asActivity({
+          "@context": AS,
+          type: "Announce",
+          to: [PUBLIC_IRI],
+          object: {
+            id: KNOWN,
+            type: "Note",
+            attributedTo: { id: BOB, type: "Person" },
+            content: "x",
+          },
+        }),
+      );
+      // An extension claimant with a @set-wrapped attributedTo actor resolves
+      // its claimant through the recorded parent path.
+      await save(
+        env,
+        asActivity({
+          "@context": [AS, { ex: "https://ext.example/ns#" }],
+          type: "Like",
+          object: "https://remote.example/notes/unknown",
+          "ex:quoted": {
+            id: KNOWN,
+            type: "Note",
+            attributedTo: { "@set": [{ id: BOB, type: "Person" }] },
+            content: "x",
+          },
+        }),
+      );
     });
   });
 
