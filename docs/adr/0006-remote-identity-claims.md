@@ -1,6 +1,6 @@
 ---
 added: 2026-12-19
-updated: 2026-12-19
+updated: 2027-01-01
 decision-makers:
   - name: Hyeonseo Kim
     email: gaebalgom@fedify.org
@@ -68,7 +68,11 @@ already.  It applies to previews and commits of creations and to edits alike.
 
 Claims are compared as the context resolves them, as the instance host check
 does, so aliases and compact IRIs cannot hide them.  Plain references, such as
-an `object` or `inReplyTo` IRI, are not claims and are not checked.
+an `object` or `inReplyTo` IRI, are not claims and are not checked.  An
+extension node object that carries its own `@context` is not read by
+`describeDocument()` and is marked `uninterpreted`, so its properties are not
+inspected by either the instance host check or this check; federation reads
+refuse to serve uninterpreted documents.
 
 A rejected write keeps the `invalid_document` code.  The two new reasons are
 diagnostic `reason` values in the `authority` category, beside
@@ -110,6 +114,9 @@ Revisit this decision if:
  -  The acceptance criteria of [#141] come to require building documents that
     deliberately misattribute content, for example to test how a receiver
     handles them.
+ -  `describeDocument()` gains support for reading scoped `@context` objects
+    inside extension values, which would let both the instance host check and
+    this check inspect claims inside them.
 
 
 Alternatives considered
