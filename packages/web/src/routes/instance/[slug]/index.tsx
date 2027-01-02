@@ -250,6 +250,13 @@ function InstanceDetail(props: { slug: string | undefined }) {
               <span aria-hidden="true">＋</span>
               Actor
             </A>
+            <A
+              class={styles.createButton}
+              href={`/workspace/create/${instance().id}/raw`}
+            >
+              <span aria-hidden="true">＋</span>
+              Raw JSON
+            </A>
           </section>
 
           <section class={styles.details} aria-labelledby="connection-title">

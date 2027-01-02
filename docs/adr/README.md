@@ -13,3 +13,6 @@ what might lead us to revisit it.
     through Fedify
  -  [ADR 0004](./0004-delivery-records-before-the-queue.md): Delivery records
     before the queue
+ -  [ADR 0005](./0005-raw-json-editor-diagnostics.md): The raw JSON editor
+ -  [ADR 0006](./0006-remote-identity-claims.md): Remote identity claims in
+    local writes
